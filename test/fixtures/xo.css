@@ -2,3 +2,6 @@
 body { background: #fff; color: #000; margin: 0; }
 .xo { background: #fff; color: #000; }
 .xo-url { background: linear-gradient(#fff, #fff), url(gen/paper.png); height: 20px; }
+/* a logo kept in a variable with an optional override nobody defines, its default an address from the root of this origin */
+:root { --brand-image: var( --brand-image-override, url(/gen/photo-dark.png?brand) ); }
+.xo-brand { background: var(--brand-image) no-repeat left center; height: 30px; }

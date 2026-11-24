@@ -123,6 +123,14 @@ test('stylesheets served from another origin are converted, imports included', a
   await page.close();
 });
 
+test('a logo kept in a variable with an override nobody defines keeps showing its default, from the origin of its stylesheet', async () => {
+  const page = await converted('xo', 'xo.html');
+  await untilStyle(page, '.xo-url', 'background-image', (v) => v.includes('rgb(23, 23, 23)'), { message: 'the stylesheet from the other origin to be converted' });
+  await page.waitForTimeout(300);
+  assert.equal(await style(page, '#brand', 'background-image'), `url("${server.origin('cdn')}/gen/photo-dark.png?brand")`);
+  await page.close();
+});
+
 test('relative image urls in a cross-origin stylesheet still point at that origin', async () => {
   const page = await converted('xo', 'xo.html');
   // (on a site already known to be light the page is dark at once; that stylesheet's rules

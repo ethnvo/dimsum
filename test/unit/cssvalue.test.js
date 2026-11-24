@@ -864,3 +864,37 @@ test('a variable in a shadow that is a color in some places and one other thing 
   assert.equal(rw('box-shadow', 'var(--everything)', loose()), null);
   assert.equal(rw('box-shadow', '0 0 0 1px var(--everything)', loose()), null);
 });
+
+// ---- --a: var(--b, fallback): the copies made on request carry the fallback along ------------------------
+// An override knob with a default: --logo: var(--logo-override, url(logo.svg)). Where nobody sets
+// the override, the default is all there is - also for the copies read from a stylesheet of ours.
+
+test('the copy of an override-with-default made for another folder falls back on the default, resolved for that folder', () => {
+  const wanted = new Map([['--logo', new Set(['u1'])]]);
+  const bases = new Map([['u1', 'https://shop.example/assets/css/']]);
+  const out = decl(cssvalue.variants('--logo', 'var(--logo-override, url(../img/a.png))', loose({ wanted, bases, families: new Map() })));
+  assert.equal(out['--dimsum-bu1-logo'], 'var(--dimsum-bu1-logo-override, url("https://shop.example/assets/img/a.png"))');
+});
+
+test('...so do the color and the images it gives a background, and a gradient it defaults to', () => {
+  const wanted = new Map([['--panel', new Set(['c', 'm'])]]);
+  // (a stylesheet in the page's own folder: its relative addresses mean the same in ours)
+  const out = decl(cssvalue.variants('--panel', 'var(--panel-override, #fff url(x.png) no-repeat)', loose({ wanted, families: new Map(), urlSafety: 2 })));
+  assert.equal(out['--dimsum-bc-panel'], `var(--dimsum-bc-panel-override, ${SURFACE})`);
+  assert.equal(out['--dimsum-bm-panel'], 'var(--dimsum-bm-panel-override, url("https://cdn.example.com/css/x.png"))');
+  const g = decl(cssvalue.variants('--sheen', 'var(--sheen-override, linear-gradient(#fff, #fff))', loose({ families: new Map() })));
+  assert.equal(g['--dimsum-bi-sheen'], `var(--dimsum-bi-sheen-override, linear-gradient(${SURFACE}, ${SURFACE}))`);
+});
+
+// ---- a style attribute that ends in the middle of a value ------------------------------------------------
+
+test('a bracket left open at the end of a style attribute is closed there, as the browser does', () => {
+  // (seen in the wild: style="color: var(--code-purple;" - the browser reads var(--code-purple))
+  const found = cssvalue.parseDeclarations('font-weight: bold; color: var(--code-purple;');
+  assert.deepEqual(found.map((d) => [d.prop, d.value]), [['font-weight', 'bold'], ['color', 'var(--code-purple)']]);
+  assert.deepEqual(found.map((d) => !!d.mended), [false, true], 'and it is said which value was mended');
+  assert.deepEqual(cssvalue.parseDeclarations('color: rgb(10, 20, 30').map((d) => d.value), ['rgb(10, 20, 30)']);
+  assert.deepEqual(cssvalue.parseDeclarations('background: linear-gradient(red, rgb(0, 0, 255').map((d) => d.value), ['linear-gradient(red, rgb(0, 0, 255))']);
+  // nothing changes for a value that is whole
+  assert.deepEqual(cssvalue.parseDeclarations('color: var(--a); margin: 0').map((d) => d.value), ['var(--a)', '0']);
+});

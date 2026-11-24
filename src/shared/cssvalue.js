@@ -458,6 +458,19 @@
     const v = uncomment(value).trim();
     const low = v.toLowerCase();
     const families = ctx.families || null;
+    // --a: var(--b, fallback) - an override knob with a default. Where nobody defines --b the
+    // fallback is all --a holds, so each copy of --a that reads a copy of --b falls back on
+    // what the fallback itself would have got as that copy (`chain`).
+    let inner = null;
+    if (!WIDE.has(low) && low.startsWith('var(') && v.includes(',') && typeof classify(v) === 'object') {
+      const fallback = v.slice(v.indexOf(',') + 1, v.lastIndexOf(')')).trim();
+      if (fallback && fallback.length < v.length) inner = new Map(variants(name, fallback, ctx).map((d) => [d.prop, d.value]));
+    }
+    const chain = (kind, target, family) => {
+      const there = `var(${copyName(kind, target, family)}`;
+      const own = inner && inner.get(copyName(kind, name, WRAP[family] ?? family));
+      return own && own !== 'initial' ? `${there}, ${own})` : `${there})`;
+    };
     const known = families ? families.get(name) : null;
     const out = [];
     const made = new Set();
@@ -484,13 +497,15 @@
           for (const f of theirs) {
             if (f === 'p' || f === 's' || f === 'c' || f === 'm') continue; // (those are made on request, further down)
             if (f === 'i') {
-              emit('i', (kind) => `var(${copyName(kind, target, 'i')})`);
+              emit('i', (kind) => chain(kind, target, 'i'));
               continue;
             }
             const fn = f === 'h' ? 'hsl' : 'rgb';
             emit(f, (kind) => `var(${copyName(kind, target, f)}, ${color.cssExpr(kind, `${fn}(var(${target}))`)})`);
           }
         }
+        // (a gradient to fall back on has its converted copy, whether or not --b ever had one)
+        if (!made.has('i') && SAFE_NAME.test(target) && inner && KINDS.some((kind) => inner.has(copyName(kind, name, 'i')))) emit('i', (kind) => chain(kind, target, 'i'));
       } else {
         // bare components, for hsl(var(--x)) / rgb(var(--x))
         let rgba = null;
@@ -537,7 +552,7 @@
           for (const f of ['c', 'm']) {
             if (!asked.has(f)) continue;
             if (ctx.want) ctx.want(cls.alias, f);
-            for (const kind of KINDS) part[f][kind] = `var(${copyName(kind, cls.alias, f)})`;
+            for (const kind of KINDS) part[f][kind] = chain(kind, cls.alias, f);
           }
         }
       } else if (v && isClean(v)) {
@@ -570,7 +585,7 @@
         if (typeof cls === 'object') {
           if (!SAFE_NAME.test(cls.alias)) continue;
           if (ctx.want) ctx.want(cls.alias, f);
-          emit(f, (kind) => `var(${copyName(kind, cls.alias, f)})`);
+          emit(f, (kind) => chain(kind, cls.alias, f));
         } else if (cls === 'other' && shapeOf(v) === 'image') {
           const there = Object.create(ctx, { baseURL: { value: base } });
           emit(f, (kind) => walk(scan(v), kind, there, false).text);
@@ -917,16 +932,25 @@
     const len = text.length;
     let start = 0;
     let colon = -1;
-    let depth = 0;
+    let depth = 0; // round brackets open
+    let other = 0; // square and curly ones
     const flush = (end) => {
       if (colon > start) {
         let prop = uncomment(text.slice(start, colon)).trim();
         let value = uncomment(text.slice(colon + 1, end)).trim();
+        // The attribute ended with brackets still open. That is what the browser writes back
+        // for a value a script set without closing it (el.style.color = 'var(--x' is out
+        // there, read by the browser as var(--x) and shown in the attribute as "color:
+        // var(--x;"): the brackets are closed where the text ends, the semicolon it added
+        // dropped.
+        const mended = depth > 0 && end === len;
+        if (mended) value = `${value.replace(/[;\s]+$/, '')}${')'.repeat(depth)}`;
         if (prop && value && /^[-\w\\]+$/.test(prop)) {
           if (!prop.startsWith('--')) prop = prop.toLowerCase();
           const imp = /!\s*important\s*$/i.exec(value);
           if (imp) value = value.slice(0, imp.index).trim();
-          out.push({ prop, value, important: !!imp, start, end });
+          // (`mended`: for the caller to check against the element - see inline.js)
+          out.push(mended ? { prop, value, important: !!imp, start, end, mended } : { prop, value, important: !!imp, start, end });
         }
       }
       start = end + 1;
@@ -938,10 +962,12 @@
       else if (ch === '\\') i++;
       else if (ch === '/' && text[i + 1] === '*') i = commentEnd(text, i) - 1;
       else if ((ch === 'u' || ch === 'U') && bareUrlEnd(text, i) > 0) i = bareUrlEnd(text, i) - 1;
-      else if (ch === '(' || ch === '[' || ch === '{') depth++;
-      else if (ch === ')' || ch === ']' || ch === '}') depth = Math.max(0, depth - 1);
-      else if (depth === 0 && ch === ':' && colon < 0) colon = i;
-      else if (depth === 0 && ch === ';') flush(i);
+      else if (ch === '(') depth++;
+      else if (ch === ')') depth = Math.max(0, depth - 1);
+      else if (ch === '[' || ch === '{') other++;
+      else if (ch === ']' || ch === '}') other = Math.max(0, other - 1);
+      else if (depth === 0 && other === 0 && ch === ':' && colon < 0) colon = i;
+      else if (depth === 0 && other === 0 && ch === ';') flush(i);
     }
     flush(len);
     return out;

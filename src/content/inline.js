@@ -82,6 +82,9 @@
     const clipsText = /background-clip\s*:\s*text/i.test(text);
     for (const d of cssvalue.parseDeclarations(text)) {
       if (d.important) continue; // an inline !important cannot be outranked from a stylesheet
+      // (a value we had to mend: only if the element really has it - written like that in the
+      // markup, the browser throws the declaration away)
+      if (d.mended && !(el && el.style && el.style.getPropertyValue(d.prop))) continue;
       let out = null;
       if (d.prop.startsWith('--')) {
         // a custom property set inline needs its converted copies set on the same element

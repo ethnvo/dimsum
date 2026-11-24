@@ -359,6 +359,16 @@ test('comments inside values do not cut the converted rules short', async () => 
   assert.equal(await style(page, '#d', 'border-top-width'), '3px');
   await untilColor(page, '#inline', 'background-color', SURFACE);
   assert.ok(luminance(await colorOf(page, '#inline', 'color')) > 0.5, 'the attribute: its text too');
+  // a color a script set without closing its bracket: the browser takes it (and writes the
+  // attribute as "color: var(--ink;"): a dark purple, to be made readable
+  assert.equal(await page.evaluate(() => document.getElementById('typo-set').getAttribute('style')), 'color: var(--ink;');
+  const purple = await untilColor(page, '#typo-set', 'color', (c) => c && luminance(c) > 0.25, { message: 'the color set by script to be converted' });
+  const [r, , b] = purple.match(/\d+/g).map(Number);
+  assert.ok(b > r + 30, `still purple: ${purple}`);
+  // written in the markup: one that simply ends is closed by the browser too; one with a stray
+  // semicolon inside is thrown away by it, and nothing is put in its place
+  assert.equal(await colorOf(page, '#typo-open', 'color'), purple);
+  assert.equal(await colorOf(page, '#typo', 'color'), await colorOf(page, 'body', 'color'));
   await page.close();
 });
 

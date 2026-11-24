@@ -2,7 +2,7 @@
 <html lang="en">
 <head><meta charset="utf-8"><title>Comments inside values</title>
 <style>
-  :root { --g: linear-gradient(/* 1) top */ #fff, #eee); --w: #fff; }
+  :root { --g: linear-gradient(/* 1) top */ #fff, #eee); --w: #fff; --ink: #5a2ca0; }
   body { background: #fff; color: #111; margin: 20px; }
   div { min-height: 40px; margin: 6px 0; }
   .a { background: var(--w) linear-gradient(/* a) */ #fff, #eee); }
@@ -19,5 +19,9 @@
 <div class="d" id="d">d</div>
 <div class="after" id="after">a rule after them all</div>
 <div id="inline" style="color: #111 /* ; } */; background-color: #fff">an attribute with a comment in it</div>
+<span id="typo" style="color: var(--w;">an attribute that ends before its bracket is closed, after a stray semicolon: the browser ignores it</span>
+<span id="typo-open" style="color:var(--ink">one that just ends: the browser closes the bracket itself</span>
+<span id="typo-set">a color set by script without its closing bracket: the browser takes it, and writes the same odd attribute</span>
+<script>document.getElementById('typo-set').style.color = 'var(--ink';</script>
 </body>
 </html>
