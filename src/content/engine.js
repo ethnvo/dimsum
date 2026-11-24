@@ -21,14 +21,16 @@
     const ink = D.color.format(D.color.transform('fg', [0, 0, 0, 1], t));
     let registrations = '';
     for (const name of isolated) for (const letter of 'bfe') registrations += `@property --dimsum-${letter}s-${name.slice(2)}{syntax:"*";inherits:false}`;
-    return (
-      registrations +
-      `:root{color-scheme:dark !important;${D.color.formulas(t)}}` +
+    const defaults =
       `:where(html){color:${ink}}` +
       `:where(svg:not([fill]):not(:has([fill]:not([fill="none" i]):not([fill="currentColor" i]):not([fill="transparent" i]),[style*="fill"])))` +
-      `{fill:${ink}}`
-    );
+      `{fill:${ink}}`;
+    // Zero specificity only makes these the weakest rules among those outside any cascade
+    // layer - and anything outside a layer beats everything inside one. On a page that uses
+    // layers they join its lowest one, where every rule of the page still outranks them.
+    return registrations + `:root{color-scheme:dark !important;${D.color.formulas(t)}}` + (lowLayer ? `@layer ${lowLayer}{${defaults}}` : defaults);
   };
+  let lowLayer = null; // the first layer the page names
   const TWIN = '--dimsum-sh-';
 
   let active = false;
@@ -346,6 +348,11 @@
   const has = (name) => typeof globalThis[name] === 'function';
   const is = (rule, name) => has(name) && rule instanceof globalThis[name];
 
+  // The first layer a stylesheet names is the lowest it adds (if no sheet before it named one).
+  function noteLayer(ctx, name) {
+    if (name && ctx.first && !ctx.first.layer) ctx.first.layer = name.split('.')[0];
+  }
+
   function genRules(rules, ctx) {
     let out = '';
     for (let i = 0, n = rules.length; i < n; i++) out += genRule(rules[i], ctx);
@@ -399,7 +406,14 @@
     if (rule instanceof CSSImportRule) return genImport(rule, ctx);
     // A named layer can be rejoined from our sheet. An anonymous one cannot - a new anonymous
     // layer would outrank every layer of the page - so its rules are left as they are.
-    if (is(rule, 'CSSLayerBlockRule')) return rule.name ? wrap(`@layer ${rule.name}`, rule, ctx) : '';
+    if (is(rule, 'CSSLayerBlockRule')) {
+      noteLayer(ctx, rule.name);
+      return rule.name ? wrap(`@layer ${rule.name}`, rule, ctx) : '';
+    }
+    if (is(rule, 'CSSLayerStatementRule')) {
+      noteLayer(ctx, rule.nameList[0]);
+      return '';
+    }
     if (is(rule, 'CSSContainerRule')) return wrap(`@container ${rule.conditionText}`, rule, ctx);
     if (is(rule, 'CSSStartingStyleRule')) return wrap('@starting-style', rule, ctx);
     if (is(rule, 'CSSScopeRule')) return rule.start ? wrap(`@scope (${rule.start})${rule.end ? ` to (${rule.end})` : ''}`, rule, ctx) : '';
@@ -443,6 +457,7 @@
       return '';
     }
     const inner = Object.create(ctx, { baseURL: { value: href }, urlSafety: { value: urlSafetyOf(href) } });
+    noteLayer(ctx, rule.layerName);
     let text;
     try {
       const sheet = rule.styleSheet;
@@ -477,7 +492,8 @@
   function parseCopy(text, baseURL) {
     const { body, imports } = cssvalue.takeImports(text, baseURL);
     const sheet = new CSSStyleSheet({ baseURL });
-    sheet.replaceSync(body.replace(SHORTHAND_DECL, (_, pre, prop, colon, value) => `${pre}${TWIN}${prop.toLowerCase()}:${value};${prop}${colon}${value}`));
+    // (comments first: a semicolon or a brace inside one would end a declaration for the pattern)
+    sheet.replaceSync(cssvalue.uncomment(body).replace(SHORTHAND_DECL, (_, pre, prop, colon, value) => `${pre}${TWIN}${prop.toLowerCase()}:${value};${prop}${colon}${value}`));
     return { sheet, imports };
   }
 
@@ -547,7 +563,11 @@
     return out + genRules(c.sheet.cssRules, ctx);
   }
 
-  function genCopy(href, ctx) {
+  // `chain`: the stylesheets whose imports are being followed right now. One that turns up
+  // again further down its own chain is importing in a circle, and counts for nothing there
+  // (as in the browser).
+  function genCopy(href, ctx, chain = []) {
+    if (chain.includes(href) || chain.length > 12) return '';
     let c = copies.get(href);
     if (!c) {
       requestCopy(href);
@@ -557,9 +577,11 @@
     if (!c.sheet) return '';
     const inner = Object.create(ctx, { baseURL: { value: href }, urlSafety: { value: urlSafetyOf(href) } });
     let out = '';
+    const deeper = [...chain, href];
     for (const imp of c.imports) {
       if (blind.has(href)) blind.add(imp.href);
-      out += importContext(genCopy(imp.href, ctx), imp.layer, imp.supports, imp.media);
+      noteLayer(ctx, imp.layer);
+      out += importContext(genCopy(imp.href, ctx, deeper), imp.layer, imp.supports, imp.media);
     }
     return out + genRules(c.sheet.cssRules, inner);
   }
@@ -622,11 +644,12 @@
     e.unknown = null;
     e.waiting = null; // hrefs of copies this build is still waiting for
     e.override = null;
+    e.layer = null; // the first cascade layer this sheet names
     if (src.disabled) return;
     const media = src.media.mediaText;
     if (PRINT_ONLY.test(media)) return;
     const baseURL = src.href || document.baseURI;
-    const ctx = { theme, baseURL, urlSafety: urlSafetyOf(baseURL), bases, varType, varShape, want, wanted, isolate, unknown: new Set(), waiting: new Set(), tally: { miss: 0, lossy: 0 }, selector: null, noCopies, families, onFamily, copies: !copiesOff, bag: { defs: new Set(), uses: new Set() },
+    const ctx = { theme, baseURL, urlSafety: urlSafetyOf(baseURL), bases, varType, varShape, want, wanted, isolate, unknown: new Set(), waiting: new Set(), tally: { miss: 0, lossy: 0 }, first: { layer: null }, selector: null, noCopies, families, onFamily, copies: !copiesOff, bag: { defs: new Set(), uses: new Set() },
       // the folder this stylesheet lives in, by its short name
       baseTag() {
         return tagFor(this.baseURL);
@@ -670,6 +693,7 @@
     e.defs = ctx.bag.defs.size ? ctx.bag.defs : null;
     e.uses = ctx.bag.uses.size ? ctx.bag.uses : null;
     e.waiting = ctx.waiting.size ? ctx.waiting : null;
+    e.layer = ctx.first.layer;
     e.override = text ? sheetFor(text) : null;
   }
 
@@ -778,6 +802,19 @@
       D.inline.reconsider();
     }
     settleUnknown();
+    // the page's lowest named layer, which our default rules join (see baseCss)
+    let low = null;
+    for (const src of scopeSources.get(document) || []) {
+      const e = entries.get(src);
+      if (e && e.layer) {
+        low = e.layer;
+        break;
+      }
+    }
+    if (low !== lowLayer) {
+      lowLayer = low;
+      base.replaceSync(baseCss(theme));
+    }
     prune();
     spent += performance.now() - t0;
     if (!pendingCopies) for (const cb of settleListeners.splice(0)) cb();

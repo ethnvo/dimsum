@@ -739,3 +739,95 @@ test('blend modes that darken are switched off; others are left alone', () => {
   assert.equal(cssvalue.blend('background-blend-mode', 'multiply, screen'), 'normal, screen');
   assert.equal(cssvalue.blend('color', 'multiply'), null);
 });
+
+// ---- comments ---------------------------------------------------------------------------------------
+// For anything with a var() in it, and for custom properties, the browser hands back the text as
+// the author wrote it - comments included. A bracket or a semicolon inside one is not the real thing.
+
+const balanced = (s) => {
+  let depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '"' || s[i] === "'") {
+      const q = s[i];
+      for (i++; i < s.length && s[i] !== q; i++) if (s[i] === '\\') i++;
+    } else if (s[i] === '(') depth++;
+    else if (s[i] === ')' && --depth < 0) return false;
+  }
+  return depth === 0;
+};
+const clean = (s) => balanced(s) && !s.includes('/*') && !s.includes('*/');
+
+test('a comment inside a value is not taken for part of it, brackets and all', () => {
+  const c = () => mk({ varType: () => true });
+  const g = rw('background-image', 'linear-gradient(/* b) */ var(--surface), #eee)', c());
+  assert.ok(g && clean(g), g);
+  assert.match(g, /^linear-gradient\(\s*var\(--dimsum-b-surface, /);
+  const parts = cssvalue.shorthand('background', 'var(--surface) linear-gradient(/* a) */ #fff, #eee)', c());
+  assert.ok(parts.length >= 2);
+  for (const p of parts) assert.ok(clean(p.value), `${p.prop}: ${p.value}`);
+  for (const p of cssvalue.variants('--g', 'linear-gradient(/* 1) top */ #fff, #eee)', mk({ families: new Map() }))) assert.ok(clean(p.value), `${p.prop}: ${p.value}`);
+  // one that was never closed must not swallow whatever is written after it
+  const open = rw('color', 'var(--surface) /* never closed', c());
+  assert.ok(open && clean(open), open);
+  assert.ok(clean(cssvalue.verbatim('url(a.png) /* ; } */', mk())));
+});
+
+test('...but what only looks like a comment is left alone: inside a string, inside a bare url', () => {
+  assert.equal(cssvalue.verbatim('url(https://x.example/a/*b*/c.png)', mk()), 'url("https://x.example/a/*b*/c.png")');
+  assert.equal(cssvalue.verbatim('"/* not one */"', mk()), '"/* not one */"');
+  assert.equal(cssvalue.shapeOf('#fff /* the page color */'), 'color');
+  assert.equal(cssvalue.classify('/* brand */ #fff'), 'color');
+});
+
+test('a style attribute with a comment in it: the declarations around the comment are still found', () => {
+  const text = 'color: red /* ; background: blue } */; border-color: #fff';
+  const found = cssvalue.parseDeclarations(text);
+  assert.deepEqual(found.map((d) => d.prop), ['color', 'border-color']);
+  assert.equal(text.slice(found[1].start, found[1].end).trim(), 'border-color: #fff');
+});
+
+// ---- pictures inside image-set() ----------------------------------------------------------------------
+
+test('addresses inside image-set() are made absolute too - also the ones written as bare strings', () => {
+  // (the browser only leaves bare strings in place where a var() keeps it from parsing the value)
+  const out = rw('background-image', 'image-set("img/a.png" 1x, var(--never-seen) 2x)', loose());
+  assert.equal(out, 'image-set(url("https://cdn.example.com/css/img/a.png") 1x, var(--never-seen) 2x)');
+  assert.equal(rw('background-image', '-webkit-image-set(url(img/a.png) 1x)', loose()), '-webkit-image-set(url("https://cdn.example.com/css/img/a.png") 1x)');
+  // a type() is no address
+  assert.match(rw('background-image', 'image-set("a.avif" type("image/avif"), var(--never-seen))', loose()), /type\("image\/avif"\)/);
+});
+
+test('a variable inside image-set() is a picture like any other: read through the copy that fits this stylesheet', () => {
+  assert.equal(rw('background-image', 'image-set(var(--photo) 1x)', loose({ urlSafety: 2 })), 'image-set(var(--dimsum-bi-photo, var(--photo)) 1x)');
+  assert.equal(rw('background-image', 'image-set(var(--photo) 1x)', elsewhere()), 'image-set(var(--dimsum-bu1-photo) 1x)');
+  // and the copy made for another folder resolves bare strings the way that folder does
+  const wanted = new Map([['--set', new Set(['u1'])]]);
+  const bases = new Map([['u1', 'https://shop.example/assets/css/']]);
+  const out = decl(cssvalue.variants('--set', 'image-set("../img/a.png" 1x)', loose({ wanted, bases, families: new Map() })));
+  assert.equal(out['--dimsum-bu1-set'], 'image-set(url("https://shop.example/assets/img/a.png") 1x)');
+});
+
+// ---- @import: only where it can stand -----------------------------------------------------------------
+
+test('@import is only read at the top of a stylesheet - not out of comments, strings or later rules', () => {
+  const base = 'https://cdn.example.com/css/site.css';
+  const text = '/* @import url(old.css); */ @charset "utf-8"; @layer reset, base;\n@import url(a.css);\n/* note */ @import "b.css" layer(base);\n.a::after{content:"@import url(c.css);"} @import url(d.css); .b{color:red}';
+  const r = cssvalue.takeImports(text, base);
+  assert.deepEqual(r.imports.map((i) => i.href), ['https://cdn.example.com/css/a.css', 'https://cdn.example.com/css/b.css']);
+  assert.match(r.body, /@layer reset, base;/);
+  assert.match(r.body, /content:"@import url\(c\.css\);"/);
+  assert.doesNotMatch(r.body, /@import url\(a\.css\)|@import "b\.css"/);
+});
+
+test('...and a stylesheet full of unfinished @imports is given up on quickly', () => {
+  const text = '@import url(a.css) '.repeat(20000);
+  const t0 = performance.now();
+  const r = cssvalue.takeImports(text, 'https://cdn.example.com/css/site.css');
+  assert.ok(performance.now() - t0 < 200, `took ${Math.round(performance.now() - t0)} ms`);
+  assert.ok(r.imports.length <= 1);
+});
+
+test('...and so is a bare string a variable inside image-set() falls back on', () => {
+  // (a variable that names its own fallback is read through our copy first, as everywhere)
+  assert.equal(rw('background-image', 'image-set(var(--never-seen, "img/b.png") 2x)', loose()), 'image-set(var(--dimsum-bi-never-seen, var(--never-seen, url("https://cdn.example.com/css/img/b.png"))) 2x)');
+});

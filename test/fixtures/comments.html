@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Comments inside values</title>
+<style>
+  :root { --g: linear-gradient(/* 1) top */ #fff, #eee); --w: #fff; }
+  body { background: #fff; color: #111; margin: 20px; }
+  div { min-height: 40px; margin: 6px 0; }
+  .a { background: var(--w) linear-gradient(/* a) */ #fff, #eee); }
+  .b { background-image: linear-gradient(/* b) */ var(--w), #eee); }
+  .c { background-image: var(--g); }
+  .d { border: 3px solid var(--w) /* ; } */; }
+  .after { background-color: #fff; color: #111; border: 1px solid #ccc; }
+</style>
+</head>
+<body>
+<div class="a" id="a">a</div>
+<div class="b" id="b">b</div>
+<div class="c" id="c">c</div>
+<div class="d" id="d">d</div>
+<div class="after" id="after">a rule after them all</div>
+<div id="inline" style="color: #111 /* ; } */; background-color: #fff">an attribute with a comment in it</div>
+</body>
+</html>

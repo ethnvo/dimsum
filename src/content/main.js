@@ -356,6 +356,45 @@
     else judge(true);
   }
 
+  // Sites have many ways of switching themes that leave no trace we watch for: a class on a
+  // wrapper, a rule added to a stylesheet, a stylesheet switched on. What they share is that
+  // somebody asked for it - a click, a key - and that the page changes color wholesale. So
+  // when the reader starts to do something, what the things that made the page look light
+  // look like (through our sheets) is noted, and compared a moment later. Most of them
+  // changing at once is as good as an announcement.
+  let noted = null; // { at, tones: [[ref, text]] }
+  const toneOf = (el) => {
+    const cs = getComputedStyle(el);
+    return `${cs.backgroundColor} ${cs.color}`;
+  };
+  const typing = (el) => !!el && el.nodeType === 1 && (el.isContentEditable || /^(?:input|textarea|select)$/.test(el.localName));
+  function noteTones(ev) {
+    if (!active || kind !== 'dynamic' || mode !== 'auto' || !evidence.length) return;
+    if (ev.type === 'keydown' && typing(ev.target)) return;
+    const now = performance.now();
+    if (noted && now - noted.at < 400) return;
+    const tones = [];
+    for (const ref of evidence) {
+      const el = ref.deref();
+      if (el && el.isConnected) tones.push([ref, toneOf(el)]);
+    }
+    noted = { at: now, tones };
+  }
+  function recolored() {
+    if (!noted || !active || performance.now() - noted.at > 4000) return false;
+    let same = 0;
+    let other = 0;
+    for (const [ref, was] of noted.tones) {
+      const el = ref.deref();
+      if (!el || !el.isConnected) continue;
+      if (toneOf(el) === was) same++;
+      else other++;
+    }
+    if (other <= same) return false;
+    noted = null; // (said once)
+    return true;
+  }
+
   // Something happened that often comes with a change of scenery (a click, a key, a scroll,
   // a navigation inside an app): look again shortly, and once more when things have landed.
   // judge() decides for itself whether a look is worth its price.
@@ -365,8 +404,12 @@
     const now = performance.now();
     if (mode !== 'auto' || now - pokedAt < 400) return;
     pokedAt = now;
-    setTimeout(judge, 300);
-    setTimeout(judge, 1300);
+    const again = () => {
+      if (recolored()) expected = true;
+      judge();
+    };
+    setTimeout(again, 300);
+    setTimeout(again, 1300);
   }
 
   function remember() {
@@ -501,6 +544,7 @@
         likely ||= THEMEISH.test(name) || THEMEISH.test(was) || THEMEISH.test(now);
       }
     }
+    detect.forget(); // (whatever changed up here may have changed the colors of everything)
     if (likely) {
       if (performance.now() - lastHint > 60000) hintGap = 1200;
       lastHint = performance.now();
@@ -553,6 +597,7 @@
   // answer stays the same), and only for a reason while something is (see judge).
   scopes.onMutations(() => {
     changed = true;
+    detect.touched();
   });
   setInterval(() => {
     if (document.visibilityState !== 'visible' || mode !== 'auto' || judgePending) return;
@@ -568,6 +613,8 @@
       judge();
     }, 500);
   }, { capture: true, passive: true });
+  addEventListener('pointerdown', noteTones, { capture: true, passive: true });
+  addEventListener('keydown', noteTones, { capture: true, passive: true });
   addEventListener('pointerup', poke, { capture: true, passive: true });
   addEventListener('keyup', poke, { capture: true, passive: true });
   // Going somewhere else inside an app (same document, new address) is as good as a page load.
@@ -575,6 +622,7 @@
   const navigated = () => {
     if (location.pathname !== lastPath) {
       lastPath = location.pathname;
+      detect.forget();
       stirred = performance.now();
       gap = MIN_GAP;
       changed = true;

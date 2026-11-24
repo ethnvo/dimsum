@@ -343,3 +343,53 @@ test('a gradient in a variable is converted even when the variable is only defin
   await untilStyle(page, '#g', 'background-image', (v) => /gradient/.test(v) && !/rgb\(255, 255, 255\)/.test(v), { message: 'the white gradient to be converted' });
   await page.close();
 });
+
+// ---- text the browser hands back as written ------------------------------------------------------------
+
+test('comments inside values do not cut the converted rules short', async () => {
+  const page = await open('comments', 'comments.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  await untilColor(page, '#after', 'background-color', SURFACE, { message: 'the rule after the commented ones to be converted' });
+  assert.ok(luminance(await colorOf(page, '#after', 'color')) > 0.5, 'its text too');
+  for (const id of ['#a', '#b', '#c']) {
+    await untilStyle(page, id, 'background-image', (v) => /gradient/.test(v) && !/rgb\(255, 255, 255\)/.test(v), { message: `${id}: its gradient to be converted` });
+  }
+  assert.ok(luminance(await colorOf(page, '#a', 'background-color')) < 0.05, '#a: the color next to the gradient');
+  assert.ok(luminance(await colorOf(page, '#d', 'border-top-color')) < 0.1, '#d: the border');
+  assert.equal(await style(page, '#d', 'border-top-width'), '3px');
+  await untilColor(page, '#inline', 'background-color', SURFACE);
+  assert.ok(luminance(await colorOf(page, '#inline', 'color')) > 0.5, 'the attribute: its text too');
+  await page.close();
+});
+
+test('addresses inside image-set() still lead to the picture next to their stylesheet', async () => {
+  const page = await open('imageset', 'imageset.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  const pic = server.url('imageset', 'sub/pic.png');
+  for (const id of ['#viavar', '#inside', '#strings']) {
+    await untilStyle(page, id, 'background-image', (v) => v.includes(`url("${pic}")`), { message: `${id}: the picture next to the stylesheet` });
+    assert.doesNotMatch(await style(page, id, 'background-image'), /localhost:\d+\/pic\.png/, `${id}: nothing resolved against the page instead`);
+  }
+  await page.close();
+});
+
+test('stylesheets on another origin that import each other in a circle are converted once, without going round', async () => {
+  const page = await open('xocycle', 'xo-cycle.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  await untilColor(page, '#from-a', 'background-color', SURFACE);
+  await untilColor(page, '#from-b', 'background-color', SURFACE);
+  await page.close();
+});
+
+test('a text color given to the root inside a cascade layer is the page\'s say, not ours', async () => {
+  const page = await open('layeredink', 'layered-ink.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  const [r, , b] = (await colorOf(page, '#words', 'color')).match(/\d+/g).map(Number);
+  assert.ok(b > r + 40, `still blue: ${await colorOf(page, '#words', 'color')}`);
+  // the same for an icon the page paints from inside a layer
+  const [ir, ig] = (await colorOf(page, '#icon-shape', 'fill')).match(/\d+/g).map(Number);
+  assert.ok(ir > ig + 40, `still red: ${await colorOf(page, '#icon-shape', 'fill')}`);
+  // ...while one nobody painted still gets a light fill instead of black
+  assert.equal(await colorOf(page, '#plain-shape', 'fill'), INK);
+  await page.close();
+});

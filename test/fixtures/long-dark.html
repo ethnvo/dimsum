@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>A long, heavy page that is dark by itself</title>
+<style>
+  html { background: #111; }
+  body { margin: 0; color: #ddd; font: 14px/1.4 sans-serif; }
+  .card { margin: 8px; padding: 8px; background: #1b1b1b; border: 1px solid #333; }
+  .row { display: flex; gap: 8px; }
+  .cell { flex: 1; min-height: 70px; background: #222; }
+  .cta { background: #fff; color: #000; border: 0; padding: 8px 14px; }
+</style>
+</head>
+<body>
+<button class="cta" id="cta">Sign up</button>
+<textarea id="notes" rows="2" cols="40"></textarea>
+<main id="m"></main>
+<script>
+  let h = '';
+  for (let i = 0; i < 700; i++) h += '<section class="card"><div class="row"><div class="cell"><span>a</span><span>b</span></div><div class="cell"><span>c</span><span>d</span></div><div class="cell"><i>e</i><b>f</b></div></div><p>text ' + i + '</p></section>';
+  const m = document.getElementById('m');
+  m.innerHTML = h;
+  // everything below the first screens is swapped for one white block, the page staying
+  // exactly as long as it was
+  window.turnLight = () => {
+    const root = document.documentElement;
+    const before = root.scrollHeight;
+    const cards = [...m.children].slice(20);
+    const height = Math.round(m.getBoundingClientRect().bottom - cards[0].getBoundingClientRect().top);
+    for (const c of cards) c.remove();
+    m.insertAdjacentHTML('beforeend', '<div id="white" style="height:' + height + 'px;background:#fff;color:#111">Light from here on</div>');
+    const white = document.getElementById('white');
+    white.style.height = height + before - root.scrollHeight + 'px';
+    return root.scrollHeight === before;
+  };
+</script>
+</body>
+</html>

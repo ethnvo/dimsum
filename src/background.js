@@ -119,19 +119,25 @@ if (chrome.webRequest) {
     const record = { u: sansHash(details.url), d: csp.allowsDataImages(headers) };
     const key = policyKey(details.tabId, details.frameId);
     if (policies.size > 2000) policies.clear();
+    // a new page in the tab: the frames of the page before it are gone, and their records with them
+    if (details.type === 'main_frame') forgetTab(details.tabId, key);
     policies.set(key, record);
     chrome.storage.session.set({ [key]: record }).catch(() => {});
   }, { urls: ['<all_urls>'], types: ['main_frame', 'sub_frame'] }, ['responseHeaders']);
-  chrome.tabs.onRemoved.addListener(async (tabId) => {
-    const prefix = `csp:${tabId}:`;
-    for (const key of policies.keys()) if (key.startsWith(prefix)) policies.delete(key);
-    try {
-      const stale = Object.keys(await chrome.storage.session.get(null)).filter((key) => key.startsWith(prefix));
-      if (stale.length) await chrome.storage.session.remove(stale);
-    } catch {
-      /* nothing to clean */
-    }
-  });
+  chrome.tabs.onRemoved.addListener((tabId) => forgetTab(tabId));
+  // (a page shown in place of another - prerendered, restored - arrives as a new tab replacing the old)
+  chrome.tabs.onReplaced.addListener((_added, removed) => forgetTab(removed));
+}
+// Drops everything on record for a tab, except `keep`.
+async function forgetTab(tabId, keep) {
+  const prefix = `csp:${tabId}:`;
+  for (const key of policies.keys()) if (key.startsWith(prefix) && key !== keep) policies.delete(key);
+  try {
+    const stale = Object.keys(await chrome.storage.session.get(null)).filter((key) => key.startsWith(prefix) && key !== keep);
+    if (stale.length) await chrome.storage.session.remove(stale);
+  } catch {
+    /* nothing to clean */
+  }
 }
 // true / false as the headers said, null when this document's headers were never seen (it was
 // open before the extension was, came from a service worker, is about:blank...).

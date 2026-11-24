@@ -1,0 +1,8 @@
+/* Lives in a subdirectory: relative addresses in here are relative to /sub/. */
+body { background: #fff; color: #111; margin: 20px; }
+div { min-height: 40px; margin: 8px 0; }
+:root { --set: image-set("pic.png" 1x); --shot: url(pic.png); }
+.white { background: #fff; }
+#viavar { background-image: var(--set); }
+#inside { background-image: image-set(var(--shot) 1x); }
+#strings { background-image: image-set("pic.png" 1x, var(--none-such, "pic.png") 2x); }

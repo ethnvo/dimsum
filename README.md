@@ -65,11 +65,20 @@ converted or not, so a twin can never outrank a rule the original lost to.)
   Tailwind assembles its gradients from, a whole `border` or `background` kept in one
   variable, and the `var(--light, A) var(--dark, B)` pairs that lightningcss writes for
   `light-dark()`.
-- Whether a page is already dark is judged from what it paints (shadow roots included),
-  with Dimsum's own stylesheets switched off for the moment of looking. While they are off
-  no CSS transition can start, so the page does not flicker and is not told about
-  transitions it never asked for. A converted page is only looked at again for a reason:
-  the site switched themes, what made it look light is gone, it navigated.
+- Whether a page is already dark is judged from what it paints: every layer at a spread of
+  points on screen, the rest of the document row by row, shadow roots included, and a
+  backdrop pinned to the window (`position: fixed`, also as `body::before`) counted for the
+  whole page.
+- On a converted page that look means switching Dimsum's stylesheets off for a moment.
+  While they are off, transition durations are forced to zero and styles are settled before
+  and after, so the page neither flickers nor hears about transitions it never asked for;
+  a color fade of the page's own that is under way is waited for. And such a look needs a
+  reason: the site switched themes, what made it look light is gone, it navigated - or the
+  page changed color wholesale right after a click or a key, which is how theme switches
+  that leave no other trace (a class on a wrapper, a rule added by script) get noticed.
+- A relative `url()` kept in a CSS variable means whatever the stylesheet *using* it makes
+  of it. Where that would differ from Dimsum's own stylesheets, the variable is read through
+  a copy made for that stylesheet's folder, addresses already resolved.
 - Inline styles and old color attributes get rules keyed on the attribute text itself
   (`[style*=";background-color: rgb(255, 255, 255);"]`), images get rules keyed on their
   `src`.
@@ -95,12 +104,10 @@ start dark before settings load).
   JavaScript, and an inline SVG that paints its own white backing is left alone on purpose
   (its dark marks are meant to sit on that white).
 - Text over a bright photo is handled by darkening the photo, which is safe but not pretty.
-- A picture whose address is a relative `url()` kept in a CSS variable is left exactly as
-  the page has it (Chrome resolves such addresses where the variable is used, so Dimsum
-  cannot repeat them from its own stylesheets); a gradient in the same declaration then
-  stays unconverted too.
 - Maps and other canvases stay bright (see simple invert), as do ads in frames.
 - Rules inside an anonymous `@layer` are not converted (there is no way to rejoin such a layer).
+- A theme switch that leaves no trace on `<html>` or `<body>` and happens with nobody
+  clicking or typing (on a timer, say) is only noticed at the next routine look, minutes later.
 - A stylesheet whose rules are edited in place by script, without rules being added or
   removed, is not re-read.
 - Where a site's own `!important` rule overrides an inline style, the inline color can win.

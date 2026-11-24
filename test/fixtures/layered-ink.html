@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Colors given inside cascade layers</title>
+<style>
+  @layer reset, base;
+  @layer base {
+    html { color: #1d4ed8; }
+    body { background: #fff; margin: 20px; }
+    .icon { fill: #c00000; }
+  }
+</style>
+</head>
+<body>
+<p id="words">Blue words: the page said so, if only in a layer.</p>
+<svg class="icon" id="icon" width="40" height="40"><rect id="icon-shape" width="40" height="40"/></svg>
+<svg id="plain-icon" width="40" height="40"><rect id="plain-shape" width="40" height="40"/></svg>
+</body>
+</html>

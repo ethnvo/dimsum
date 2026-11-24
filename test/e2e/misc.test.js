@@ -180,6 +180,28 @@ test('a user flipping the site theme back and forth many times is followed every
   await page.close();
 });
 
+test('a site switched to its own dark theme by a click or a key is let go of at once, whatever way the site does it', { timeout: 120000 }, async () => {
+  const hows = ['wrapper-class', 'insert-rule', 'style-media', 'key'];
+  const pages = [];
+  for (const how of hows) pages.push(await open(`quiet-${how}`, `toggle-quiet.html?how=${how}`));
+  for (const page of pages) await untilColor(page, '#app', 'background-color', SURFACE);
+  await pages[0].waitForTimeout(13000); // past the time a freshly loaded page is watched closely
+  for (const [i, how] of hows.entries()) {
+    const page = pages[i];
+    const host = `quiet-${how}.localhost`;
+    await page.bringToFront();
+    // a click on something else changes nothing, and gets no look
+    const looks = (await state(browser, host)).look.n;
+    await page.click('#other');
+    await page.waitForTimeout(1800);
+    assert.equal((await state(browser, host)).look.n, looks, `${how}: a click that changed no colors`);
+    if (how === 'key') await page.keyboard.press('d');
+    else await page.click('#toggle');
+    await waitFor(async () => !(await state(browser, host)).active, { timeout: 6000, message: `${how}: the page to be let go` });
+    await page.close();
+  }
+});
+
 test('a theme switch with an unrecognisable name is still noticed, just not instantly', { timeout: 40000 }, async () => {
   const page = await open('oddtoggle', 'toggle-odd.html');
   await untilColor(page, 'body', 'background-color', SURFACE);
@@ -232,6 +254,26 @@ test('a dark site that briefly shows a full-screen light viewer goes back to bei
 // ---- pages with dark parts and light parts ---------------------------------------------------------
 
 const settled = (host) => waitFor(async () => (await state(browser, `${host}.localhost`))?.verdict, { message: 'a verdict' });
+
+test('a page that is dark by a sheet pinned behind its content is dark all the way down, and left alone', { timeout: 60000 }, async () => {
+  for (const how of ['element', 'gradient', 'pseudo', 'flat', 'whitebody']) {
+    const host = `pinned-${how}`;
+    const page = await open(host, `fixed-backdrop.html?how=${how}`);
+    await settled(host);
+    await page.waitForTimeout(1500);
+    const st = await state(browser, `${host}.localhost`);
+    assert.equal(st.verdict, 'dark', `${how}: ${JSON.stringify(st.look)}`);
+    assert.equal(st.active, false, how);
+    assert.equal(await colorOf(page, '.cta', 'background-color'), WHITE, how);
+    await page.close();
+  }
+});
+
+test('a long light page under a solid dark interstitial is not taken for a dark page', { timeout: 40000 }, async () => {
+  const page = await open('scrim-long', 'scrim.html?kind=solid&long');
+  await untilColor(page, 'body', 'background-color', SURFACE, { timeout: 8000, message: 'the page behind the interstitial to be converted' });
+  await page.close();
+});
 
 test('a dark first screen with a light page below it is converted without waiting for a scroll', async () => {
   const page = await open('mixed-hero', 'mixed.html?kind=hero');
@@ -454,6 +496,38 @@ test('a page that keeps switching between dark and light screens ends up darkene
   await page.close();
 });
 
+test('scrolling or typing on a long dark page does not work the whole page out again at every look', { timeout: 90000 }, async () => {
+  const page = await open('longdark', 'long-dark.html');
+  await settled('longdark');
+  await page.waitForTimeout(2500);
+  const before = (await state(browser, 'longdark.localhost')).look;
+  const until = Date.now() + 6000;
+  while (Date.now() < until) {
+    await page.mouse.wheel(0, 300);
+    await page.waitForTimeout(50);
+  }
+  await page.locator('#notes').scrollIntoViewIfNeeded();
+  await page.locator('#notes').click();
+  await page.keyboard.type('the quick brown fox jumps over the lazy dog', { delay: 120 });
+  const after = (await state(browser, 'longdark.localhost')).look;
+  assert.equal(after.verdict, 'dark');
+  assert.ok(after.n - before.n >= 8, `only ${after.n - before.n} looks`);
+  assert.ok(after.walks - before.walks <= 4, `${after.walks - before.walks} walks through the whole page in ${after.n - before.n} looks`);
+  await page.close();
+});
+
+test('...and a long dark page whose lower screens turn light is still found out', { timeout: 90000 }, async () => {
+  const page = await open('longdark2', 'long-dark.html');
+  await settled('longdark2');
+  await page.waitForTimeout(2500);
+  await page.mouse.wheel(0, 200);
+  await page.waitForTimeout(900);
+  assert.equal((await state(browser, 'longdark2.localhost')).active, false);
+  assert.equal(await page.evaluate(() => window.turnLight()), true, 'the page is as long as it was');
+  await waitFor(async () => (await state(browser, 'longdark2.localhost')).active, { timeout: 30000, interval: 500, message: 'the page, light now for the most part, to be converted' });
+  await page.close();
+});
+
 test('a light page drawn inside web components is seen as light, whatever the page behind them says', async () => {
   const page = await open('shadowlight', 'shadow-light.html');
   await waitFor(async () => (await state(browser, 'shadowlight.localhost'))?.active, { message: 'the page to be converted' });
@@ -480,5 +554,25 @@ test('...and on a converted page those looks come less and less often while they
   await page.waitForTimeout(24000);
   const after = (await state(browser, 'busyroot2.localhost')).look.n;
   assert.ok(after - before <= 5, `${after - before} looks in 24 seconds at a page whose colors never changed`);
+  await page.close();
+});
+
+test('what the worker remembers about a tab does not grow with every page and frame the tab has shown', { timeout: 60000 }, async () => {
+  const page = await open('policy-keys', 'svg.html');
+  const sw = await browser.worker();
+  const count = () => sw.evaluate(async (part) => {
+    const tab = (await chrome.tabs.query({})).find((t) => (t.url || '').includes(part));
+    const keys = Object.keys(await chrome.storage.session.get(null)).filter((k) => k.startsWith(`csp:${tab.id}:`));
+    return keys.length;
+  }, 'policy-keys.localhost');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  await page.reload(); // (the very first page after the browser starts can come before the worker listens)
+  await waitFor(async () => (await count()) >= 3, { message: 'the page and its two frames to be on record' });
+  for (let i = 0; i < 4; i++) {
+    await page.reload();
+    await untilColor(page, 'body', 'background-color', SURFACE);
+  }
+  await page.waitForTimeout(800);
+  assert.equal(await count(), 3, 'one record for the page and one for each of its two frames');
   await page.close();
 });

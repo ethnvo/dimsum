@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>A dark page whose darkness is a sheet pinned to the window</title>
+<style>
+  html, body { margin: 0; }
+  body { color: #e8eaf0; }
+  main { padding: 30px; min-height: 520vh; }
+  .cta { background: #fff; color: #000; border: 0; padding: 8px 14px; }
+  /* ?how=element: a real element behind everything */
+  #bg { position: fixed; inset: 0; background: #101216; z-index: -1; }
+  /* ?how=gradient: the same, painted with a gradient */
+  .gradient #bg { background: linear-gradient(#0b0d12, #1a1c22); }
+  /* ?how=pseudo: the same, drawn by the body itself */
+  .pseudo::before { content: ""; position: fixed; inset: 0; background: #101216; z-index: -1; }
+  /* ?how=flat: no z-index on the sheet; the content is lifted above it instead */
+  .flat #bg { z-index: auto; }
+  .flat main { position: relative; z-index: 1; }
+  /* ?how=whitebody: a white body background (which the browser paints under everything, sheet included) */
+  .whitebody { background: #fff; }
+</style>
+</head>
+<body>
+<script>
+  const how = new URLSearchParams(location.search).get('how') || 'element';
+  document.body.classList.add(how);
+  if (how !== 'pseudo') document.body.insertAdjacentHTML('afterbegin', '<div id="bg"></div>');
+</script>
+<main><h1>Five screens of a dark page</h1><button class="cta" id="cta">Sign up</button><p>Nothing here has a background of its own: the dark comes from one sheet pinned behind it all.</p></main>
+</body>
+</html>

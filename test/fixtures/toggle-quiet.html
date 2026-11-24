@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Theme switches that leave no trace on the root</title>
+<style id="light">
+  body { margin: 0; }
+  #app { background: #fff; color: #111; min-height: 100vh; padding: 20px; box-sizing: border-box; }
+  .card { background: #f4f4f4; border: 1px solid #ddd; margin: 12px 0; padding: 12px; }
+  #app.t-dark { background: #111; color: #eee; }
+  #app.t-dark .card { background: #1c1c1c; border-color: #333; }
+</style>
+<style id="dark" media="not all">
+  #app { background: #111; color: #eee; }
+  .card { background: #1c1c1c; border-color: #333; }
+</style>
+</head>
+<body>
+<div id="app">
+  <button id="toggle">Switch theme</button>
+  <button id="other">Something else</button>
+  <div class="card">One card with some words on it.</div>
+  <div class="card">Another card with some words on it.</div>
+  <div class="card">A third card with some words on it.</div>
+</div>
+<script>
+  // ?how=wrapper-class | insert-rule | style-media | key
+  const how = new URLSearchParams(location.search).get('how') || 'wrapper-class';
+  const app = document.getElementById('app');
+  const flip = () => {
+    if (how === 'wrapper-class' || how === 'key') app.classList.toggle('t-dark');
+    if (how === 'style-media') document.getElementById('dark').media = 'all';
+    if (how === 'insert-rule') {
+      const sheet = document.getElementById('light').sheet;
+      sheet.insertRule('#app { background: #111; color: #eee } ', sheet.cssRules.length);
+      sheet.insertRule('#app .card { background: #1c1c1c; border-color: #333 }', sheet.cssRules.length);
+    }
+  };
+  if (how === 'key') addEventListener('keydown', (e) => e.key === 'd' && flip());
+  else document.getElementById('toggle').addEventListener('click', flip);
+</script>
+</body>
+</html>

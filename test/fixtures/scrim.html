@@ -18,8 +18,9 @@
 <div class="scrim" id="scrim"></div>
 <div class="modal" id="modal"><p>Do you accept?</p></div>
 <script>
-  // ?kind=translucent | faded | solid
+  // ?kind=translucent | faded | solid   ?long: the page behind is several screens long
   document.getElementById('scrim').classList.add(new URLSearchParams(location.search).get('kind') || 'translucent');
+  if (new URLSearchParams(location.search).has('long')) document.body.style.minHeight = '400vh';
   window.dismiss = () => { document.getElementById('scrim').remove(); document.getElementById('modal').remove(); };
 </script>
 </body>

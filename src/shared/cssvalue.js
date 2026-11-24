@@ -57,6 +57,7 @@
   const WIDE = new Set(['inherit', 'initial', 'unset', 'revert', 'revert-layer']);
   const COLOR_FNS = new Set(['rgb', 'rgba', 'hsl', 'hsla', 'hwb', 'lab', 'lch', 'oklab', 'oklch', 'color', 'color-mix', 'light-dark', 'contrast-color', 'device-cmyk']);
   const IMAGE_FNS = new Set(['linear-gradient', 'radial-gradient', 'conic-gradient', 'repeating-linear-gradient', 'repeating-radial-gradient', 'repeating-conic-gradient', '-webkit-linear-gradient', '-webkit-radial-gradient', '-webkit-repeating-linear-gradient', '-webkit-repeating-radial-gradient', '-webkit-gradient', 'image-set', '-webkit-image-set', 'cross-fade', '-webkit-cross-fade', 'image', 'color-stop', 'from', 'to']);
+  const HOLDS_IMAGES = new Set(['image-set', '-webkit-image-set', 'cross-fade', '-webkit-cross-fade', 'image']);
   const SUBST_FNS = new Set(['var', 'env', 'attr', 'if']);
   const NOT_A_COLOR_NAME = /width|size|thick|style|radius|weight|height|spacing|gap|offset/i;
   // variables that by their name hold no color anywhere inside either
@@ -90,6 +91,45 @@
       else if (text[i] === q) return i + 1;
     }
     return text.length;
+  }
+
+  // Where the comment that opens at `start` ends (the end of the text, if it never does).
+  function commentEnd(text, start) {
+    const end = text.indexOf('*/', start + 2);
+    return end < 0 ? text.length : end + 2;
+  }
+  // Where an unquoted url( opening at `start` closes: everything in between is the address,
+  // whatever it looks like. -1 when what opens there is not that.
+  const BARE_URL = /^url\(\s*(?!["'\s])/i;
+  function bareUrlEnd(text, start) {
+    if ((text[start] !== 'u' && text[start] !== 'U') || (start > 0 && isIdentChar(text[start - 1])) || !BARE_URL.test(text.slice(start, start + 24))) return -1;
+    const end = text.indexOf(')', start);
+    return end < 0 ? text.length : end + 1;
+  }
+  // A value with its comments taken out (each leaves a space behind, as it does in CSS). For
+  // anything with a var() in it, and for custom properties, the browser hands back the text
+  // as the author wrote it, comments included - and a bracket or a semicolon inside one would
+  // be taken for the real thing. (One that is never closed would comment out whatever of ours
+  // comes after it.)
+  function uncomment(text) {
+    if (!text.includes('/*')) return text;
+    let out = '';
+    let from = 0;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (ch === '"' || ch === "'") i = stringEnd(text, i) - 1;
+      else if (ch === '\\') i++;
+      else if (ch === '/' && text[i + 1] === '*') {
+        const end = commentEnd(text, i);
+        out += `${text.slice(from, i)} `;
+        from = end;
+        i = end - 1;
+      } else if (ch === 'u' || ch === 'U') {
+        const end = bareUrlEnd(text, i);
+        if (end > 0) i = end - 1;
+      }
+    }
+    return out + text.slice(from);
   }
 
   // Top-level tokens of a value. t: ws | sep | fn | hash | ident | str | num | other
@@ -178,6 +218,7 @@
   const ABSOLUTE = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
   function urlLevel(value) {
     if (!/url\(|image-set\(/i.test(value)) return 0;
+    value = uncomment(value);
     let level = 0;
     const note = (text) => {
       const u = text.trim();
@@ -256,7 +297,7 @@
   //   - an image whose url would mean something else in a stylesheet of ours (see urlLevel):
   //     through the copy made for the folder this stylesheet lives in, and nothing else
   // What the variable names as its own fallback is converted on the spot. null: not a variable.
-  function imageVar(kind, k, ctx, depth = 0) {
+  function imageVar(kind, k, ctx, depth = 0, strings = false) {
     const name = varName(k);
     if (!name) return null;
     // (the caller may want to know that whatever this rule selects has a picture behind it
@@ -265,7 +306,7 @@
     if (ctx.onLoose) ctx.onLoose(name);
     const comma = k.s.indexOf(',');
     let fallback = null;
-    if (comma > 0 && depth < 4) fallback = imageValue(kind, scan(k.s.slice(comma + 1, -1)), ctx, depth + 1, true);
+    if (comma > 0 && depth < 4) fallback = imageValue(kind, scan(k.s.slice(comma + 1, -1)), ctx, depth + 1, true, strings);
     const own = fallback === null ? k.s : `${k.s.slice(0, comma + 1)} ${fallback.trim()})`;
     const shape = shapeFor(k, ctx);
     const known = shape ? isSingle(shape) : comma > 0 && !!ctx.varShape;
@@ -283,18 +324,23 @@
   // Converts a value made of images (gradients, urls, variables holding either). Returns the
   // new text, or null when nothing changes. `urls`: having made a relative url absolute counts
   // as a change (it does where the text ends up inside something of ours).
-  function imageValue(kind, tokens, ctx, depth = 0, urls = false) {
+  // `strings`: a bare string is an address too (inside image-set()).
+  function imageValue(kind, tokens, ctx, depth = 0, urls = false, strings = false) {
     const before = urls ? tokens.map((k) => k.s).join('') : '';
     let swapped = false;
     for (let i = 0; i < tokens.length; i++) {
       const k = tokens[i];
+      if (strings && k.t === 'str') {
+        tokens[i] = { t: 'raw', s: absoluteUrl({ s: `url(${k.s})` }, ctx) };
+        continue;
+      }
       if (!isSubst(k)) continue;
       const name = varName(k);
       if (name && ctx.varType && ctx.varType(name) === true) {
         if (ctx.onLoose) ctx.onLoose(name);
         continue; // a color: no image either way
       }
-      const s = imageVar(kind, k, ctx, depth);
+      const s = imageVar(kind, k, ctx, depth, strings);
       if (s === null || s === k.s) continue;
       tokens[i] = { t: 'raw', s };
       swapped = true;
@@ -409,7 +455,7 @@
   const WRAP = { p: '', h: 'h', r: 'r', i: 'i', s: 's', c: 'c', m: 'm' };
   function variants(name, value, ctx) {
     if (!SAFE_NAME.test(name) || name.startsWith('--dimsum-')) return [];
-    const v = value.trim();
+    const v = uncomment(value).trim();
     const low = v.toLowerCase();
     const families = ctx.families || null;
     const known = families ? families.get(name) : null;
@@ -579,7 +625,7 @@
 
   // If `value` is exactly one url(...), its absolute address; otherwise null.
   function soleUrl(value, baseURL) {
-    const parts = solid(scan(value.trim()));
+    const parts = solid(scan(uncomment(value).trim()));
     if (parts.length !== 1 || parts[0].name !== 'url') return null;
     const u = urlText(parts[0]);
     if (!u || u[0] === '#') return null;
@@ -603,7 +649,13 @@
       if (isColorLiteral(k)) {
         s = convertColor(kind, k.s, ctx);
       } else if (k.t === 'fn') {
-        if (IMAGE_FNS.has(k.name)) {
+        if (HOLDS_IMAGES.has(k.name)) {
+          // image-set(), cross-fade(): pictures inside, written as url()s, as bare strings, or
+          // kept in variables - all of which mean something else in a stylesheet of ours
+          const open = k.s.indexOf('(');
+          const inner = depth < 6 ? imageValue(kind, scan(k.s.slice(open + 1, -1)), ctx, depth + 1, true, k.name !== 'cross-fade' && k.name !== '-webkit-cross-fade') : null;
+          if (inner !== null) s = `${k.s.slice(0, open + 1)}${inner})`;
+        } else if (IMAGE_FNS.has(k.name)) {
           const open = k.s.indexOf('(');
           const inner = walk(scan(k.s.slice(open + 1, -1)), kind, ctx, false, true, depth, null); // (no url can hide inside a gradient)
           if (inner.changed) s = `${k.s.slice(0, open + 1)}${inner.text})`;
@@ -628,7 +680,7 @@
   function rewrite(prop, value, ctx) {
     const info = PROPS[prop];
     if (!info) return null;
-    const v = value.trim();
+    const v = uncomment(value).trim();
     if (!v || WIDE.has(v.toLowerCase())) return null;
     const kind = ctx.kind || info.kind;
     if (info.mode === 'single') {
@@ -663,6 +715,7 @@
   // Every url(...) in a piece of CSS text, made absolute (fragment and data: urls left alone).
   const URL_TOKEN = /url\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^)"'\s][^)]*?))\s*\)/gi;
   function absolutizeUrls(text, baseURL) {
+    text = uncomment(text);
     if (!baseURL || !text.includes('url(')) return text;
     return text.replace(URL_TOKEN, (whole, dq, sq, bare) => {
       const u = (dq ?? sq ?? bare ?? '').replace(/\\(.)/g, '$1').trim();
@@ -683,7 +736,7 @@
   // needed, repeated as they are otherwise - so that nothing else the shorthand sets (sizes,
   // positions, widths) is ever re-emitted. Says nothing about a part it cannot be sure of.
   function shorthand(prop, value, ctx) {
-    const v = value.trim();
+    const v = uncomment(value).trim();
     const out = [];
     if (!v || WIDE.has(v.toLowerCase())) return out;
     const tokens = scan(v);
@@ -834,8 +887,8 @@
     let depth = 0;
     const flush = (end) => {
       if (colon > start) {
-        let prop = text.slice(start, colon).trim();
-        let value = text.slice(colon + 1, end).trim();
+        let prop = uncomment(text.slice(start, colon)).trim();
+        let value = uncomment(text.slice(colon + 1, end)).trim();
         if (prop && value && /^[-\w\\]+$/.test(prop)) {
           if (!prop.startsWith('--')) prop = prop.toLowerCase();
           const imp = /!\s*important\s*$/i.exec(value);
@@ -850,6 +903,8 @@
       const ch = text[i];
       if (ch === '"' || ch === "'") i = stringEnd(text, i) - 1;
       else if (ch === '\\') i++;
+      else if (ch === '/' && text[i + 1] === '*') i = commentEnd(text, i) - 1;
+      else if ((ch === 'u' || ch === 'U') && bareUrlEnd(text, i) > 0) i = bareUrlEnd(text, i) - 1;
       else if (ch === '(' || ch === '[' || ch === '{') depth++;
       else if (ch === ')' || ch === ']' || ch === '}') depth = Math.max(0, depth - 1);
       else if (depth === 0 && ch === ':' && colon < 0) colon = i;
@@ -875,7 +930,7 @@
 
   // What a custom property's value is: 'color', 'other', or { alias: '--name' }.
   function classify(value) {
-    const v = value.trim();
+    const v = uncomment(value).trim();
     if (!v) return 'other';
     const tokens = scan(v);
     const parts = solid(tokens);
@@ -898,7 +953,7 @@
   function shapeOf(value) {
     const cls = classify(value);
     if (cls !== 'other') return cls;
-    const tokens = scan(value.trim());
+    const tokens = scan(uncomment(value).trim());
     const parts = solid(tokens);
     if (parts.length <= 1) return parts.length && isImage(parts[0]) ? 'image' : 'single';
     const layers = splitLayers(tokens).map(solid);
@@ -913,42 +968,81 @@
   const DARKENING = /^(?:multiply|darken|color-burn)$/i;
   function blend(prop, value) {
     if (prop !== 'mix-blend-mode' && prop !== 'background-blend-mode') return null;
-    const modes = value.split(',').map((m) => m.trim());
+    const modes = uncomment(value).split(',').map((m) => m.trim());
     if (!modes.some((m) => DARKENING.test(m))) return null;
     return modes.map((m) => (DARKENING.test(m) ? 'normal' : m)).join(', ');
   }
 
   // Can this value be taken apart (which part is the color, which the image) without knowing
   // what some variable holds? Variables inside a gradient do not count: they are colors there.
-  const isClean = (value) => !solid(scan(value.trim())).some(isSubst);
+  const isClean = (value) => !solid(scan(uncomment(value).trim())).some(isSubst);
 
   // Takes the @import statements off a stylesheet's text (a stylesheet built from text cannot
   // have any) and says what they were: { body, imports: [{ href, media, layer, supports }] }.
   // The address may be quoted or not, inside url() or not - and may well have a semicolon in
   // it (fonts.googleapis.com/css2?family=X:ital,wght@0,400;1,700), which is why it has to be
   // read properly rather than up to the first semicolon.
-  const IMPORT_STMT = /@import\s+(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']*))\s*\)|"([^"]*)"|'([^']*)')([^;]*);/gi;
+  // They are only read where they can stand: at the top, before any rule that is not an
+  // @charset, an @layer statement or another @import.
+  const IMPORT_HEAD = /^@import\s+(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']*))\s*\)|"([^"]*)"|'([^']*)')/i;
   function takeImports(text, baseURL) {
     const imports = [];
-    const body = text.replace(IMPORT_STMT, (_all, a, b, c, d, e, tail) => {
-      // @import url(x) layer(name) supports(cond) media-query;
-      let cond = tail.trim();
-      let layer = null;
-      let supports = '';
-      cond = cond.replace(/\bsupports\(((?:[^()]|\([^()]*\))*)\)/i, (_m, inner) => ((supports = inner), ''));
-      cond = cond.replace(/\blayer\b(?:\(\s*([^)]*?)\s*\))?/i, (_m, name) => ((layer = name || ''), ''));
-      try {
-        imports.push({ href: new URL(a ?? b ?? c ?? d ?? e, baseURL).href, media: cond.trim(), layer, supports });
-      } catch {
-        /* bad url */
+    let body = '';
+    let kept = 0; // text up to here has been dealt with
+    let i = 0;
+    const len = text.length;
+    // the end of the statement that starts at `from`: just past its `;` - or -1 if a block
+    // opens first, or the text runs out
+    const statementEnd = (from) => {
+      for (let j = from; j < len; j++) {
+        const ch = text[j];
+        if (ch === '"' || ch === "'") j = stringEnd(text, j) - 1;
+        else if (ch === '\\') j++;
+        else if (ch === '/' && text[j + 1] === '*') j = commentEnd(text, j) - 1;
+        else if (ch === '(') j = closing(text, j) - 1;
+        else if (ch === '{' || ch === '}') return -1;
+        else if (ch === ';') return j + 1;
       }
-      return '';
-    });
-    return { body, imports };
+      return -1;
+    };
+    for (;;) {
+      while (i < len && /\s/.test(text[i])) i++;
+      if (text[i] === '/' && text[i + 1] === '*') {
+        i = commentEnd(text, i);
+        continue;
+      }
+      if (text[i] !== '@') break;
+      const word = /^@[\w-]+/.exec(text.slice(i, i + 12));
+      const name = word ? word[0].toLowerCase() : '';
+      if (name !== '@import' && name !== '@charset' && name !== '@layer') break;
+      const end = statementEnd(i);
+      if (end < 0) break; // an @layer block, or something unfinished: the rules start here
+      if (name === '@import') {
+        const stmt = text.slice(i, end - 1);
+        const m = IMPORT_HEAD.exec(stmt);
+        if (m) {
+          // @import url(x) layer(name) supports(cond) media-query;
+          let cond = uncomment(stmt.slice(m[0].length)).trim();
+          let layer = null;
+          let supports = '';
+          cond = cond.replace(/\bsupports\(((?:[^()]|\([^()]*\))*)\)/i, (_m, inner) => ((supports = inner), ''));
+          cond = cond.replace(/\blayer\b(?:\(\s*([^)]*?)\s*\))?/i, (_m, layerName) => ((layer = layerName || ''), ''));
+          try {
+            imports.push({ href: new URL(m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5], baseURL).href, media: cond.trim(), layer, supports });
+          } catch {
+            /* bad url */
+          }
+        }
+        body += text.slice(kept, i);
+        kept = end;
+      }
+      i = end;
+    }
+    return { body: body + text.slice(kept), imports };
   }
 
   const shorthandsFor = (longhand) => SHORTHANDS_FOR[longhand] || [];
   const isShorthand = (prop) => prop === 'background' || prop === 'text-decoration' || prop === '-webkit-text-stroke' || prop in BORDER_LIKE || COLOR_LISTS.has(prop);
 
-  D.cssvalue = { PROPS, rewrite, shorthand, variants, verbatim, absolutizeUrls, parseDeclarations, attrSelector, classify, shapeOf, isClean, hasRelativeUrl, urlLevel, takeImports, blend, shorthandsFor, isShorthand, soleUrl, scan };
+  D.cssvalue = { PROPS, rewrite, shorthand, variants, verbatim, absolutizeUrls, parseDeclarations, attrSelector, classify, shapeOf, isClean, hasRelativeUrl, urlLevel, takeImports, uncomment, blend, shorthandsFor, isShorthand, soleUrl, scan };
 })();
