@@ -145,12 +145,17 @@
   const isColorLiteral = (k) => k.t === 'hash' || (k.t === 'ident' && k.s.toLowerCase() in color.NAMED) || (k.t === 'fn' && COLOR_FNS.has(k.name));
   const varName = (k) => (k.name === 'var' ? /^var\(\s*(--[^\s,)]+)/i.exec(k.s)?.[1] : undefined);
 
-  // true / false / undefined (unknown). Unknown names are reported through ctx.unknown.
+  // true / false / undefined (unknown). Unknown names are reported through ctx.unknown, and
+  // every such look-up is counted in ctx.tally.miss: a result that depended on one is only
+  // valid until the variable's type is learned, so callers must not cache it.
   function substType(k, ctx) {
     const name = varName(k);
     if (!name) return undefined;
     const t = ctx.varType ? ctx.varType(name) : undefined;
-    if (t === undefined && ctx.unknown) ctx.unknown.add(name);
+    if (t === undefined) {
+      if (ctx.unknown) ctx.unknown.add(name);
+      if (ctx.tally) ctx.tally.miss++;
+    }
     return t;
   }
 
@@ -312,7 +317,10 @@
       const k = subs[0];
       const name = varName(k);
       const known = name && ctx.varType ? ctx.varType(name) : undefined;
-      if (known === undefined && parts.length > 1 && parts[parts.length - 1] === k && !(name && NOT_A_COLOR_NAME.test(name))) pick = k;
+      if (known === undefined && parts.length > 1 && parts[parts.length - 1] === k && !(name && NOT_A_COLOR_NAME.test(name))) {
+        pick = k;
+        substType(k, ctx); // a guess: note it, so the answer is revisited once the type is known
+      }
     }
     if (pick) {
       out.push({ prop: target, value: color.cssExpr(kind, pick.s, ctx.theme) });

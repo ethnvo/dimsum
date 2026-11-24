@@ -20,7 +20,7 @@
   const seen = new Set(); // "attr=value" strings already handled
   const rules = new Set(); // rule texts already in the sheet
 
-  const ctx = (kind) => ({ theme, baseURL: document.baseURI, varType: D.engine.varType, unknown: null, kind });
+  const ctx = (kind) => ({ theme, baseURL: document.baseURI, varType: D.engine.varType, unknown: null, tally: null, kind });
   const quote = (s) => s.replace(/["\\]/g, '\\$&').replace(/\n/g, '\\a ');
 
   function add(rule) {
@@ -133,9 +133,10 @@
   });
 
   function start(nextTheme) {
+    const same = theme && nextTheme.key === theme.key;
     theme = nextTheme;
     sheet ||= scopes.createSheet();
-    if (active) return reset();
+    if (active) return same ? undefined : reset();
     active = true;
     scopes.all().forEach(scan);
     scopes.applyAll();

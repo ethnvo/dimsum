@@ -40,6 +40,8 @@
   let flips = 0;
   let judgeTimer = 0;
   let lastReport = '';
+  let lastJudge = -1e9;
+  let judgeGap = 1200; // ms between unforced looks while our sheets are on
 
   // ---- veil: an instant dark backdrop while the real work catches up ---------------------
 
@@ -78,12 +80,16 @@
   }
 
   function activate() {
-    if (active) return engine.setTheme(theme);
+    if (active) {
+      engine.setTheme(theme);
+      D.inline.start(theme);
+      return;
+    }
     active = true;
     if (!scopes.isRunning()) scopes.start();
     if (document.readyState === 'loading') showVeil();
     engine.start(theme);
-    D.inline?.start(theme);
+    D.inline.start(theme);
     const done = () => engine.whenSettled(hideVeil);
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', done, { once: true });
     else done();
@@ -95,7 +101,7 @@
     if (!active) return;
     active = false;
     engine.stop();
-    D.inline?.stop();
+    D.inline.stop();
     hideVeil();
     syncImages(true);
     report();
@@ -112,11 +118,25 @@
     return false;
   }
 
-  function judge() {
+  // Looking at the page "as the site styled it" means switching our sheets off for a moment,
+  // which makes the browser restyle everything twice. Fine a few times per page, not on every
+  // class change of a busy app: `force` is for moments that matter (load milestones), the
+  // rest is rate limited, and backs off while the answer keeps coming out the same.
+  function judge(force) {
+    clearTimeout(judgeTimer);
     if (mode !== 'auto' || !document.body || flips > 6) return;
     if (cssPending()) return;
-    const seen = scopes.isRunning() ? scopes.withoutUs(detect.sample) : detect.sample();
-    if (verdict && verdict !== seen) flips++;
+    const ours = active || veil;
+    const now = performance.now();
+    if (ours && !force && now - lastJudge < judgeGap) return judgeSoon(judgeGap - (now - lastJudge) + 20);
+    lastJudge = now;
+    const seen = ours ? scopes.withoutUs(detect.sample) : detect.sample();
+    if (verdict && verdict !== seen) {
+      flips++;
+      judgeGap = 1200;
+    } else if (!force) {
+      judgeGap = Math.min(judgeGap * 2, 30000);
+    }
     verdict = seen;
     if (seen === 'light') activate();
     else {
@@ -165,10 +185,10 @@
       activate();
     } else if (verdict === 'light' || (!verdict && cached && cached.v === 'light')) {
       activate(); // seen light before: start dark right away, the checks below still run
-      judge();
+      judge(true);
     } else {
       hideVeil();
-      judge();
+      judge(true);
     }
     syncImages(false);
     report();
@@ -223,7 +243,7 @@
     early.disconnect();
     themeWatch.observe(document.documentElement, { attributes: true });
     themeWatch.observe(document.body, { attributes: true });
-    judge();
+    judge(true);
   });
   const themeWatch = new MutationObserver(() => judgeSoon());
   if (document.body) {
@@ -233,14 +253,13 @@
     early.observe(document, { childList: true, subtree: true });
   }
   document.addEventListener('load', (ev) => {
-    if (ev.target && ev.target.nodeName === 'LINK') judge();
+    if (!loaded && ev.target && ev.target.nodeName === 'LINK' && !verdict) judge(true);
   }, true);
-  document.addEventListener('DOMContentLoaded', () => judge(), { once: true });
+  document.addEventListener('DOMContentLoaded', () => judge(true), { once: true });
   const onLoad = () => {
     loaded = true;
-    judge();
-    setTimeout(judge, 700);
-    setTimeout(judge, 2500);
+    judge(true);
+    setTimeout(() => judge(true), 2000); // apps that paint after load
   };
   if (loaded) onLoad();
   else window.addEventListener('load', onLoad, { once: true });

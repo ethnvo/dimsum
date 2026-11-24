@@ -112,6 +112,17 @@ test('a variable of unknown type inside a list is left alone and reported back',
   assert.deepEqual([...c.unknown], ['--mystery']);
 });
 
+test('every look-up of an unknown variable is counted, not only the first (results that depend on one must not be cached)', () => {
+  const c = mk({ tally: { miss: 0 } });
+  rw('box-shadow', '0 0 0 1px var(--mystery)', c);
+  rw('box-shadow', '0 0 0 1px var(--mystery)', c);
+  cssvalue.shorthand('background', 'var(--mystery)', c);
+  assert.equal(c.tally.miss, 3);
+  cssvalue.shorthand('border', '1px solid var(--guess)', c); // converted on a guess: still a miss
+  assert.equal(c.tally.miss, 4);
+  assert.ok(c.unknown.has('--guess'));
+});
+
 test('svg paint: colors convert, none and url() references do not', () => {
   assert.equal(rw('fill', 'rgb(0, 0, 0)'), INK);
   assert.equal(rw('stroke', '#000'), INK);

@@ -21,6 +21,8 @@
   let queued = false;
   let pendingCopies = 0;
   let spent = 0; // ms of main-thread time used building overrides, for diagnostics
+  let runs = 0;
+  const builds = []; // recent sheet builds, for diagnostics
   let ruleCache = new Map(); // rule text -> override text
   const entries = new Map(); // source sheet -> { sig, override, unknown, waiting }
   const scopeSources = new Map(); // scope -> source sheets, in cascade order
@@ -100,7 +102,7 @@
           }
           break;
         }
-        if (!found) ctx.lossy++;
+        if (!found) ctx.tally.lossy++;
         continue;
       }
       let c = ctx;
@@ -137,13 +139,12 @@
       if (!INTERESTING.test(key)) {
         t = '';
       } else {
-        const unknownBefore = ctx.unknown.size;
-        const waitingBefore = ctx.waiting;
-        const lossyBefore = ctx.lossy;
+        // Only cache results that did not depend on something still unsettled.
+        const before = ctx.tally.miss + ctx.tally.lossy + ctx.waiting.size;
         const body = genStyle(rule.style, ctx);
         const kids = rule.cssRules && rule.cssRules.length ? genRules(rule.cssRules, ctx) : '';
         t = body || kids ? `${rule.selectorText}{${body}${kids}}` : '';
-        if (ctx.unknown.size !== unknownBefore || ctx.waiting !== waitingBefore || ctx.lossy !== lossyBefore || t.includes('url(')) return t;
+        if (ctx.tally.miss + ctx.tally.lossy + ctx.waiting.size !== before || t.includes('url(')) return t;
       }
       if (ruleCache.size > 60000) ruleCache.clear();
       ruleCache.set(key, t);
@@ -187,9 +188,9 @@
     let text;
     try {
       const sheet = rule.styleSheet;
-      const lossyBefore = ctx.lossy;
+      const lossyBefore = ctx.tally.lossy;
       text = sheet ? genRules(sheet.cssRules, inner) : '';
-      if (sheet && ctx.lossy !== lossyBefore) text = fromCopy(href, sheet.cssRules, ctx) ?? text;
+      if (sheet && ctx.tally.lossy !== lossyBefore) text = fromCopy(href, sheet.cssRules, ctx) ?? text;
     } catch {
       text = genCopy(href, ctx);
     }
@@ -241,7 +242,7 @@
       .catch(() => copies.set(href, { state: 'failed' }))
       .finally(() => {
         pendingCopies--;
-        for (const e of entries.values()) if (e.waiting) e.sig = null;
+        for (const e of entries.values()) if (e.waiting && e.waiting.has(href)) e.sig = null;
         scheduleAll();
       });
   }
@@ -261,7 +262,7 @@
       requestCopy(href);
       c = copies.get(href);
     }
-    if (c.state === 'pending') ctx.waiting = true;
+    if (c.state === 'pending') ctx.waiting.add(href);
     if (!c.sheet || ownCount(liveRules) !== c.sheet.cssRules.length) return null;
     return genCopy(href, ctx);
   }
@@ -293,7 +294,7 @@
       requestCopy(href);
       c = copies.get(href);
     }
-    if (c.state === 'pending') ctx.waiting = true;
+    if (c.state === 'pending') ctx.waiting.add(href);
     if (!c.sheet) return '';
     const inner = Object.create(ctx, { baseURL: { value: href } });
     let out = '';
@@ -338,13 +339,24 @@
   }
 
   function build(e, src) {
+    const t0 = performance.now();
+    try {
+      buildNow(e, src);
+    } finally {
+      builds.push({ sheet: (src.href || (src.ownerNode ? `<${src.ownerNode.localName}>` : 'constructed')).slice(-60), ms: +(performance.now() - t0).toFixed(1), out: e.override ? e.override.cssRules.length : 0, waiting: !!e.waiting });
+      if (builds.length > 200) builds.splice(0, 100);
+    }
+  }
+
+  function buildNow(e, src) {
     e.unknown = null;
-    e.waiting = false;
+    e.waiting = null; // hrefs of copies this build is still waiting for
     e.override = null;
     if (src.disabled) return;
     const media = src.media.mediaText;
     if (PRINT_ONLY.test(media)) return;
-    const ctx = { theme, baseURL: src.href || document.baseURI, varType, unknown: new Set(), waiting: false, lossy: 0 };
+    const ctx = { theme, baseURL: src.href || document.baseURI, varType, unknown: new Set(), waiting: new Set(), tally: { miss: 0, lossy: 0 } };
+    // (unknown, waiting and tally are shared by reference with the contexts derived from this one)
     let text = '';
     let rules = null;
     try {
@@ -354,7 +366,7 @@
     }
     if (rules) {
       text = genRules(rules, ctx);
-      if (ctx.lossy) {
+      if (ctx.tally.lossy) {
         const node = src.ownerNode;
         const better = src.href ? fromCopy(src.href, rules, ctx) : node && node.localName === 'style' ? fromStyleText(node, rules, ctx) : null;
         if (better !== null) text = better;
@@ -362,7 +374,7 @@
     } else if (src.href) text = genCopy(src.href, ctx);
     if (text && media && media !== 'all') text = `@media ${media}{${text}}`;
     if (ctx.unknown.size) e.unknown = ctx.unknown;
-    e.waiting = ctx.waiting;
+    e.waiting = ctx.waiting.size ? ctx.waiting : null;
     e.override = text ? sheetFor(text) : null;
   }
 
@@ -377,7 +389,7 @@
     let changed = false;
     for (const src of sources) {
       let e = entries.get(src);
-      if (!e) entries.set(src, (e = { sig: null, override: null, unknown: null, waiting: false }));
+      if (!e) entries.set(src, (e = { sig: null, override: null, unknown: null, waiting: null }));
       const sig = signature(src);
       if (sig !== e.sig) {
         e.sig = sig;
@@ -434,6 +446,7 @@
     queued = false;
     if (!active) return;
     const t0 = performance.now();
+    runs++;
     const list = [...dirty];
     dirty.clear();
     for (const s of list) syncScope(s);
@@ -481,8 +494,8 @@
   });
 
   function start(nextTheme) {
-    theme = nextTheme;
     if (active) return setTheme(nextTheme);
+    theme = nextTheme;
     active = true;
     base ||= scopes.createSheet(BASE_CSS);
     for (const s of scopes.all()) dirty.add(s);
@@ -503,8 +516,9 @@
   }
 
   function setTheme(nextTheme) {
+    const same = theme && nextTheme.key === theme.key;
     theme = nextTheme;
-    if (!active) return;
+    if (!active || same) return;
     ruleCache = new Map();
     for (const e of entries.values()) e.sig = null;
     for (const s of scopes.all()) dirty.add(s);
@@ -519,6 +533,6 @@
     busy: () => pendingCopies > 0,
     whenSettled: (cb) => (active && (pendingCopies || queued) ? settleListeners.push(cb) : cb()),
     varType,
-    stats: () => ({ ms: Math.round(spent), sheets: entries.size, overrides: textSheets.size }),
+    stats: () => ({ ms: Math.round(spent), runs, sheets: entries.size, overrides: textSheets.size, builds: builds.slice() }),
   };
 })();
