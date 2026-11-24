@@ -239,7 +239,13 @@
     if (!changed) return false;
     return !evidence.length || now - stirred < SETTLING || evidenceGone();
   }
-  const look = () => detect.sample(false, active);
+  // A page we are darkening is only let go when it is thoroughly dark (`sticky`): one with
+  // light parts worth mentioning would flip back and forth as the reader scrolls past them.
+  // That is about scrolling. When the site itself has just switched themes, or the page has
+  // only now finished loading (a look that was asked for), it is judged afresh, by the
+  // ordinary bar - or a site that turns itself dark a moment after it first showed light
+  // would be held on to for good.
+  const look = (force) => detect.sample(false, active && force !== true && !expected);
   const FADES = /color|background|fill|stroke|shadow|border|outline|decoration/i;
   let fadeWaits = 0;
   function fading() {
@@ -284,7 +290,7 @@
     lastLook = now;
     changed = false;
     rootChanged = false;
-    const seen = ours ? scopes.withoutUs(look) : look();
+    const seen = ours ? scopes.withoutUs(() => look(force)) : look(force);
     looks++;
     lookMs += performance.now() - now; // with our sheets on, the last restyle this causes comes later and is not in here
     if (seen === 'bare') {

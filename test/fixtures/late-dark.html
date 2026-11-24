@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>A site that switches itself to its dark theme with a script in the body</title>
+<!-- a stylesheet that takes its time: the scripts in <body> wait for it, the body itself does not -->
+<link rel="stylesheet" href="late-dark.css?delay=400">
+</head>
+<body>
+<script>
+  // The first thing in <body>, run once the stylesheet above has loaded. Whether that is before
+  // or after anyone else hears of the stylesheet is a toss-up in the browser; here the page
+  // is made to be seen in its light colors for an instant first, every time.
+  setTimeout(() => document.documentElement.classList.add('dark'), 80);
+</script>
+<section><h1>A dark page, nine screens long</h1><button class="cta" id="cta">Sign up</button></section>
+<section><p>More.</p></section>
+<section><div class="example">A light example.</div></section>
+<section><p>More.</p></section>
+<section><p>More.</p></section>
+<section><div class="example">Another light example.</div></section>
+<section><p>More.</p></section>
+<section><p>More.</p></section>
+<section><p>The end.</p></section>
+</body>
+</html>

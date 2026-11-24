@@ -286,6 +286,22 @@ test('a gray color under a dark gradient is the dark it looks like, and a pictur
   await page.close();
 });
 
+test('a site that turns itself dark with a script in its body is let go again, light examples on the page or not', { timeout: 60000 }, async () => {
+  const page = await open('latedark', 'late-dark.html');
+  await settled('latedark');
+  await page.waitForTimeout(3000);
+  const st = await state(browser, 'latedark.localhost');
+  assert.equal(st.verdict, 'dark', JSON.stringify(st.look));
+  assert.equal(st.active, false);
+  assert.equal(await colorOf(page, '.cta', 'background-color'), WHITE);
+  await page.close();
+  // ...and stays let go on the next visit, where it is known to be dark from the start
+  const again = await open('latedark', 'late-dark.html');
+  await again.waitForTimeout(1500);
+  assert.equal((await state(browser, 'latedark.localhost')).active, false);
+  await again.close();
+});
+
 test('a long light page under a solid dark interstitial is not taken for a dark page', { timeout: 40000 }, async () => {
   const page = await open('scrim-long', 'scrim.html?kind=solid&long');
   await untilColor(page, 'body', 'background-color', SURFACE, { timeout: 8000, message: 'the page behind the interstitial to be converted' });
