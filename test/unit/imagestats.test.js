@@ -126,3 +126,27 @@ test('recolorSvg: an svg that uses a mask or clip path is not rewritten (their b
   assert.equal(imagestats.recolorSvg(`<svg xmlns="http://www.w3.org/2000/svg"><mask id="m"><rect fill="#fff"/><circle fill="#000"/></mask><rect fill="#000" mask="url(#m)"/></svg>`, theme), null);
   assert.equal(imagestats.recolorSvg(`<svg xmlns="http://www.w3.org/2000/svg"><clipPath id="c"><rect fill="#000"/></clipPath><rect fill="#000" clip-path="url(#c)"/></svg>`, theme), null);
 });
+
+// ---- bright, but not white ------------------------------------------------------------------------
+
+test('a cut-out portrait on a pale illustrated background (white and pastel shapes) is glare', () => {
+  // as on webmd.com: 40% white, 25% pale lavender, a subject in the middle, a little of it at the edge
+  const r = judge(48, 48, (x, y) => {
+    if (box(x, y, 14, 10, 36, 48)) return [150 + noise(x, y), 110 + noise(y, x), 100];
+    return (x + y) % 5 < 2 ? [214, 218, 250] : [255, 255, 255];
+  });
+  assert.equal(r.kind, 'glare');
+  assert.ok(r.amount >= 0.3 && r.amount < 0.7, `dimmed less than a pure white picture: ${r.amount}`);
+});
+
+test('a pale picture with no white in it at all (a pastel poster) is glare too, mildly', () => {
+  const r = judge(48, 48, (x, y) => (box(x, y, 18, 18, 30, 30) ? [90, 60, 140] : [226, 222, 246]));
+  assert.equal(r.kind, 'glare');
+  assert.ok(r.amount <= 0.6, `amount ${r.amount}`);
+});
+
+test('a photo that is merely on the bright side is left alone', () => {
+  // half pale sky-ish haze, half mid tones: no glare
+  const r = judge(48, 48, (x, y) => (y < 20 ? [205 + (noise(x, y) >> 2), 215, 235] : [120 + noise(x, y), 130 + noise(y, x), 90]));
+  assert.equal(r.kind, 'none');
+});

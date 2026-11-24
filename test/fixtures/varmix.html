@@ -19,6 +19,10 @@
   .sheet { background-image: var(--paper); }
   .badge2 { --mine: var(--gold); background: var(--mine); color: #15141a; }
 
+  /* a variable nobody defines, with a gradient to fall back on (as on airbnb.com) */
+  .fallback { background: var(--search-input_background, linear-gradient(in srgb, var(--paper-top) 39.9%, color-mix(in srgb, #dddddd 54%, var(--paper-top)) 100%)); }
+  :root { --paper-top: #ffffff; }
+
   /* a variable holding a whole background: nothing we can split */
   :root { --all: url(/gen/paper.png) repeat #fafafa; }
   .whole { background: var(--all); }
@@ -35,6 +39,7 @@
 <div class="badge" id="badge">New</div>
 <div class="badge2" id="badge2">New</div>
 <div class="sheet" id="sheet">paper</div>
+<div class="fallback" id="fallback">a gradient given as fallback</div>
 <div class="whole" id="whole">everything in one variable</div>
 <div class="framed" id="framed">framed</div>
 <div class="pill late" id="late">a pill that changes its mind later</div>

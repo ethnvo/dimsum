@@ -483,3 +483,30 @@ test('what a value looks like: color, image, single, compound, alias', () => {
   assert.equal(cssvalue.hasRelativeUrl('url(#gradient)'), false);
   assert.equal(cssvalue.hasRelativeUrl('linear-gradient(#fff, #000)'), false);
 });
+
+// ---- var(--x, fallback): what the fallback says is converted too ------------------------------------
+
+test('background: var(--x, <gradient>): the gradient given as fallback is converted', () => {
+  const light = 'linear-gradient(#ffffff 40%, #ffffff)';
+  const dark = `linear-gradient(${SURFACE} 40%, ${SURFACE})`;
+  // --background is known (a color in some places): its copy first, then itself, then the converted fallback
+  const known = decl(cssvalue.shorthand('background', `var(--background, ${light})`, loose()));
+  assert.equal(known['background-image'], `var(--dimsum-bi-background, var(--background, ${dark}))`);
+  // a variable nobody defines anywhere: the fallback is all there is
+  const never = decl(cssvalue.shorthand('background', `var(--never-defined, ${light})`, loose()));
+  assert.equal(never['background-image'], `var(--dimsum-bi-never-defined, var(--never-defined, ${dark}))`);
+  assert.match(never['background-color'], /^var\(--dimsum-b-never-defined, okl/);
+  assert.equal(rw('background-image', `var(--never-defined, ${light})`, loose()), `var(--dimsum-bi-never-defined, var(--never-defined, ${dark}))`);
+});
+
+test('a fallback that is itself a variable is followed', () => {
+  assert.equal(rw('background-image', 'var(--never-defined, var(--gold))', loose()), 'var(--dimsum-bi-never-defined, var(--never-defined, var(--dimsum-bi-gold, var(--gold))))');
+  // ...and if that one cannot be vouched for, nothing is said at all
+  assert.equal(rw('background-image', 'var(--never-defined, var(--photo))', loose()), false);
+  assert.equal(rw('background-image', 'var(--never-defined, url(img/a.png))', loose()), false);
+});
+
+test('a variable nobody defines, with no fallback, is still left alone', () => {
+  assert.deepEqual(cssvalue.shorthand('background', 'var(--never-defined)', loose()), []);
+  assert.equal(rw('background-image', 'var(--never-defined)', loose()), false);
+});

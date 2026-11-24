@@ -17,6 +17,7 @@
 
   let active = false;
   let strength = 0.28;
+  let textLightness = 0.93; // the lightest that text we converted comes out (the theme's text setting)
   let svgOk; // may the color-keeping svg filter be used on this page? undefined: not known yet
   let asked = false;
   const levels = new Map(); // white level (percent) -> the rule defining its filter
@@ -87,7 +88,20 @@
     if (verdict.kind === 'glare' && size < 24) return;
     // Flip a dark glyph only if what is behind it is dark; on a white card it is fine as it is.
     if (verdict.kind === 'glyph' && !(detect.backdropOf(img, D.engine.isActive()) < 0.45)) return;
-    const rule = ruleFor(sel, verdict, verdict.kind === 'glare' && textOver(img));
+    // Text laid over a picture decides how far the picture may go:
+    //  - dark text (on a site we are not converting) needs its picture light: hands off;
+    //  - text that was light to begin with was placed there by the site to be read as it is;
+    //  - text we turned from dark to light needs the picture properly dark.
+    let underText = false;
+    if (verdict.kind === 'glare') {
+      const over = textOver(img);
+      if (over !== null && over < 0.6) {
+        if (applied.delete(sel)) rebuild();
+        return;
+      }
+      underText = over !== null && D.engine.isActive() && over <= textLightness + 0.03;
+    }
+    const rule = ruleFor(sel, verdict, underText);
     if (applied.get(sel) === rule) return;
     if (applied.size >= MAX_RULES) forget();
     if (applied.has(sel)) {
@@ -123,18 +137,20 @@
 
   // Is text laid out on top of this picture (a hero banner, a card with a caption over it)?
   // Geometry is enough: text whose box sits inside the picture's box is either over it or hidden.
+  // Returns how light that text is (0..1, by amount of text), or null when there is none.
   function textOver(img) {
     const r = img.getBoundingClientRect();
-    if (r.width < 160 || r.height < 80) return false;
+    if (r.width < 160 || r.height < 80) return null;
     // climb past wrappers that hold only the picture (<picture>, media containers) to the
     // nearest block that has any text in it
     let box = img.parentElement;
     for (let hops = 0; box && hops < 8 && !hasText(box); hops++) box = box.parentElement;
-    if (!box) return false;
+    if (!box) return null;
     const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
     let chars = 0;
-    for (let n = walker.nextNode(), seen = 0; n && seen < 400; n = walker.nextNode(), seen++) {
+    let light = 0;
+    for (let n = walker.nextNode(), seen = 0; n && seen < 400 && chars < 60; n = walker.nextNode(), seen++) {
       const text = n.nodeValue.trim();
       if (text.length < 2) continue;
       range.selectNodeContents(n);
@@ -142,10 +158,12 @@
       if (!t.width || !t.height) continue;
       const overlap = Math.max(0, Math.min(t.right, r.right) - Math.max(t.left, r.left)) * Math.max(0, Math.min(t.bottom, r.bottom) - Math.max(t.top, r.top));
       if (overlap < 0.5 * t.width * t.height || hasOwnBacking(n.parentElement, box)) continue;
+      const c = detect.parseComputed(getComputedStyle(n.parentElement).color);
+      if (!c || c[3] < 0.3) continue;
       chars += text.length;
-      if (chars >= 6) return true;
+      light += text.length * detect.lightness(c);
     }
-    return false;
+    return chars >= 6 ? light / chars : null;
   }
 
   function measureHere(source, w0, h0) {
@@ -292,10 +310,11 @@
     scopes.all().forEach(scan);
   }
 
-  // on: whether images should be handled right now. strength: 0..1.
-  function configure(on, nextStrength) {
-    const changed = nextStrength !== strength;
+  // on: whether images should be handled right now. strength: 0..1. text: the theme's text lightness.
+  function configure(on, nextStrength, text = 0.93) {
+    const changed = nextStrength !== strength || text !== textLightness;
     strength = nextStrength;
+    textLightness = text;
     if (on && !active) start();
     else if (!on && active) stop();
     else if (on && changed) reset();

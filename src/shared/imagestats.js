@@ -17,7 +17,7 @@
     const total = w * h;
     // Visible pixels count by how opaque they are: at thumbnail size thin strokes are all
     // anti-aliasing, and would vanish if only fully opaque pixels counted.
-    let ink = 0, transparent = 0, light = 0, dark = 0, sumL = 0, sumC = 0;
+    let ink = 0, transparent = 0, light = 0, pale = 0, dark = 0, sumL = 0, sumC = 0;
     let edge = 0, edgeLight = 0;
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
@@ -34,6 +34,7 @@
         ink += k;
         sumL += L * k;
         sumC += C * k;
+        if (L > 0.86 && C < 0.055) pale += k; // white, and the pastels next to it
         if (L > 0.92 && C < 0.03) {
           light += k;
           if (onEdge) edgeLight += k;
@@ -45,6 +46,7 @@
       ink,
       transparentFrac: total ? transparent / total : 1,
       lightFrac: total ? light / total : 0,
+      paleFrac: total ? pale / total : 0,
       darkFrac: ink ? dark / ink : 0,
       meanL: ink ? sumL / ink : 0,
       meanC: ink ? sumC / ink : 0,
@@ -60,6 +62,9 @@
     }
     // White all around the frame with a real share of the picture, or simply mostly white.
     if ((s.edgeLight >= 0.6 && s.lightFrac >= 0.22) || s.lightFrac >= 0.5) return { kind: 'glare', amount: +s.lightFrac.toFixed(2) };
+    // Not white, but pale nearly all over (an illustration on pastel shapes, a cut-out on a
+    // tinted backdrop): glare as well, counted at half strength where it is not white.
+    if (s.paleFrac >= 0.55 && s.meanL >= 0.78) return { kind: 'glare', amount: +(s.lightFrac + 0.5 * (s.paleFrac - s.lightFrac)).toFixed(2) };
     return none;
   }
 

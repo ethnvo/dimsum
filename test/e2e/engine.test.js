@@ -216,3 +216,13 @@ test('when a variable later turns out to hold several things at once, what was b
   assert.match(await style(page, '#late', 'background-image'), /paper\.png/);
   await page.close();
 });
+
+test('a gradient given as the fallback of a variable nobody defines is converted', async () => {
+  const page = await open('varfallback', 'varmix.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  const image = await untilStyle(page, '#fallback', 'background-image', (v) => v && /gradient/.test(v) && !/rgb\(255, 255, 255\)/.test(v), { message: 'the white gradient to be converted' });
+  const stops = await page.evaluate((text) => [...text.matchAll(/rgba?\([^)]*\)|color\([^)]*\)|oklch\([^)]*\)|oklab\([^)]*\)/g)].map((m) => { const x = new OffscreenCanvas(1, 1).getContext('2d'); x.fillStyle = m[0]; x.fillRect(0, 0, 1, 1); const d = x.getImageData(0, 0, 1, 1).data; return `rgb(${d[0]}, ${d[1]}, ${d[2]})`; }), image);
+  assert.ok(stops.length >= 2, image);
+  for (const stop of stops) assert.ok(luminance(stop) < 0.08, `a dark stop, not ${stop} (in ${image})`);
+  await page.close();
+});

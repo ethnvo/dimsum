@@ -52,6 +52,22 @@ test('text that brings its own backing (a tooltip, a caption chip) does not get 
   await page.close();
 });
 
+test('a caption that was light to begin with does not get its picture dimmed further either', async () => {
+  const page = await open();
+  const b = brightness(await untilStyle(page, '#caption-img', 'filter', (f) => brightness(f) < 1));
+  assert.ok(b >= 0.55, `picture under a white caption: ${b}`);
+  await page.close();
+});
+
+test('on a site that is already dark, a light picture with dark text on it is not dimmed at all', async () => {
+  const page = await browser.ctx.newPage();
+  await page.goto(server.url('darkhero', 'dark-images.html'));
+  await untilStyle(page, '#product', 'filter', (f) => brightness(f) < 1); // images are being handled...
+  await page.waitForTimeout(500);
+  assert.equal(await style(page, '#light-hero', 'filter'), 'none', '...but not the one whose dark text needs it light');
+  await page.close();
+});
+
 test('a light texture behind text is darkened but still there', async () => {
   const page = await open();
   for (const sel of ['#texture', '#xo-texture', '#inline-texture']) {

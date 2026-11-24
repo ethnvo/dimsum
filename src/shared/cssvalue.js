@@ -223,15 +223,43 @@
   };
   // One thing at a time wherever it is defined, and every definition seen.
   const isSingle = (shape) => !!shape && !shape.compound && !shape.open;
-  // A variable standing where an image goes, read through our converted copy of it. null when
-  // that cannot be done safely (see hasRelativeUrl).
-  function imageVar(kind, k, ctx) {
+  // A variable standing where an image goes, read through our converted copy of it; what it
+  // names as fallback is converted on the spot. null when that cannot be done safely (see
+  // hasRelativeUrl): the variable has to be one whose every definition has been seen - or one
+  // that has none at all and says itself what to use instead.
+  function imageVar(kind, k, ctx, depth = 0) {
     const name = varName(k);
+    if (!name || !hasCopy(name, ctx) || hasRelativeUrl(k.s)) return null;
     const shape = shapeFor(k, ctx);
-    if (!name || !isSingle(shape) || shape.relurl || !hasCopy(name, ctx) || hasRelativeUrl(k.s)) return null;
+    const comma = k.s.indexOf(',');
+    if (shape ? !isSingle(shape) || shape.relurl : !(comma > 0 && ctx.varShape)) return null;
+    let own = k.s;
+    if (comma > 0) {
+      const fallback = depth < 4 ? imageValue(kind, scan(k.s.slice(comma + 1, -1)), ctx, depth + 1) : false;
+      if (fallback === false) return null;
+      if (fallback !== null) own = `${k.s.slice(0, comma + 1)} ${fallback.trim()})`;
+    }
     if (ctx.onLoose) ctx.onLoose(name);
     if (ctx.touched) ctx.touched.n++;
-    return `var(${copyName(kind, name, 'i')}, ${k.s})`;
+    return `var(${copyName(kind, name, 'i')}, ${own})`;
+  }
+  // Converts a value made of images (gradients, urls, variables holding either). Returns the new
+  // text, null when nothing changes, or false when the value must not be repeated in a
+  // stylesheet of ours at all.
+  function imageValue(kind, tokens, ctx, depth = 0) {
+    let swapped = false;
+    for (let i = 0; i < tokens.length; i++) {
+      const k = tokens[i];
+      if (!isSubst(k)) continue;
+      const name = varName(k);
+      if (name && ctx.varType && ctx.varType(name) === true) continue; // a color: no image either way
+      const s = imageVar(kind, k, ctx, depth);
+      if (s === null) return false;
+      tokens[i] = { t: 'raw', s };
+      swapped = true;
+    }
+    const res = walk(tokens, kind, ctx, false);
+    return res.changed || swapped ? res.text : null;
   }
   function convertColor(kind, s, ctx) {
     const key = `${ctx.theme.key}|${kind}|${ctx.copies === false ? 'x' : ctx.noCopies ? ctx.noCopies.size : 0}|${s}`;
@@ -442,24 +470,9 @@
       const out = convertColor(kind, k.s, ctx);
       return out === k.s ? null : out;
     }
-    if (info.mode === 'image') {
-      // A variable at the top level stands for a whole image. It is read through our converted
-      // copy where that is safe; where it is not, the declaration must not be repeated in a
-      // stylesheet of ours at all (false): see hasRelativeUrl.
-      let swapped = false;
-      for (let i = 0; i < tokens.length; i++) {
-        const k = tokens[i];
-        if (!isSubst(k)) continue;
-        const name = varName(k);
-        if (name && ctx.varType && ctx.varType(name) === true) continue; // a color: no image either way
-        const s = imageVar(kind, k, ctx);
-        if (s === null) return false;
-        tokens[i] = { t: 'raw', s };
-        swapped = true;
-      }
-      const res = walk(tokens, kind, ctx, false);
-      return res.changed || swapped ? res.text : null;
-    }
+    // (false: a variable stands where an image goes and cannot be read safely from a stylesheet
+    // of ours - the declaration must not be repeated there at all, see hasRelativeUrl)
+    if (info.mode === 'image') return imageValue(kind, tokens, ctx);
     const res = walk(tokens, kind, ctx, info.mode === 'colors');
     return res.changed ? res.text : null;
   }
@@ -521,7 +534,13 @@
       // shorthand still splits cleanly: where the variable is not a color our color is invalid
       // and falls back to transparent, which is what the shorthand made it; the same goes for
       // the image the other way round.
-      const loose = (k) => !isColor(k) && isSingle(shapeFor(k, ctx));
+      // (A variable nobody defines but that names its own fallback counts too: the fallback
+      // is then all there is.)
+      const loose = (k) => {
+        if (isColor(k)) return false;
+        const shape = shapeFor(k, ctx);
+        return shape ? isSingle(shape) : !!ctx.varShape && varName(k) !== undefined && k.s.includes(',');
+      };
       if (lit) {
         out.push({ prop: 'background-color', value: convertColor('bg', lit.s, ctx) });
       } else {
