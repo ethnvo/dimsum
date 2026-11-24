@@ -134,6 +134,12 @@ test('the wash for a picture named on one element stays on that element, and on 
   await page.close();
 });
 
+test('words that arrive on a picture a moment after the picture itself still get it washed', { timeout: 40000 }, async () => {
+  const page = await openOvertext();
+  await untilStyle(page, '#var-late', 'box-shadow', (v) => /inset/.test(v), { timeout: 15000, message: '#var-late to get its wash once its words are there' });
+  await page.close();
+});
+
 test('a video or a canvas with words on it that we turned light is darkened too; one with white words of its own, or none, is not', async () => {
   const page = await openOvertext();
   for (const id of ['vid', 'cv']) {

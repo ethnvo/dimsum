@@ -11,6 +11,7 @@
   .sky-plain { background: url(/gen/photo-sky.png?plainbg) center / cover; width: 200px; height: 40px; margin: 6px; }
   /* the picture's address handed over in a variable, set on the element itself (as content systems do) */
   .var-banner { background-image: var(--pic); background-size: cover; color: #111; width: 440px; padding: 20px; margin: 6px; }
+  .var-late { background-image: var(--late); background-size: cover; color: #111; width: 440px; min-height: 30px; padding: 20px; margin: 6px; }
   .inline-banner { background-size: cover; color: #111; width: 440px; padding: 20px; margin: 6px; }
   /* words the site made white itself; and words that only stand next to the picture */
   .sky-own { background: url(/gen/photo-sky.png?own) center / cover; color: #fff; width: 440px; padding: 12px; margin: 6px; text-shadow: 0 1px 2px #000; }
@@ -45,5 +46,10 @@
 <img id="sky-alone" src="/gen/photo-sky.png?alone" width="240" height="90" alt="">
 <a id="strip" href="#" style="display:inline-block;width:60px;height:60px;background-image:url(/gen/sprite-strip.png);background-size:60px 900px"></a>
 <a id="strip-xo" href="#" style="display:inline-block;width:60px;height:60px;background-image:url({{cdn}}/gen/sprite-strip.png);background-size:60px 900px"></a>
+<!-- the picture is there from the start; its words only arrive a moment later -->
+<div class="var-late" id="var-late" style="--late: url(/gen/photo-sky.png?late)"></div>
+<script>
+  setTimeout(() => { document.getElementById('var-late').innerHTML = '<span>Dark words that arrive after their picture</span>'; }, 900);
+</script>
 </body>
 </html>

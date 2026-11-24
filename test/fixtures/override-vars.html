@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>A background from a variable with an optional override nobody sets</title>
+<style>
+  :root { --ref-white: #ffffff; --color-background-base: var(--ref-white); }
+  body { background: #f7f7f7; color: #333; margin: 20px; }
+  div { min-height: 40px; margin: 8px 0; padding: 8px; }
+  @layer container, card;
+  @layer container {
+    /* the knobs of a container: unset to begin with */
+    .container { --c-bg: initial; --c-color: inherit; }
+    .base, .container { background: var(--c-bg); color: var(--c-color); }
+  }
+  @layer card {
+    /* a card takes its background from an override that no stylesheet ever defines */
+    .card { --c-bg: var(--card-background-color); border: 1px solid #ddd; }
+  }
+</style>
+</head>
+<body>
+<div class="container card" id="card" style="--c-bg: var(--color-background-base);">A product card: dark words on white</div>
+<div class="container" id="bare">A container that sets nothing: see-through</div>
+<div class="container card" id="late">A card whose background is only set by script</div>
+<div class="container card" id="shot" style="background-size: 30px 30px">A card that is given a whole background, picture and all, by script</div>
+<script>
+  window.setLater = () => {
+    document.getElementById('late').style.setProperty('--c-bg', 'var(--color-background-base)');
+    document.getElementById('shot').style.setProperty('--card-background-color', 'url(/gen/photo-dark.png?shot) #ffffff');
+  };
+</script>
+</body>
+</html>

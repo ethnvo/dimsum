@@ -97,11 +97,15 @@
     let through = 1; // how much of what lies underneath still shows
     const finish = () => lightness([seen[0] + through * behind[0], seen[1] + through * behind[1], seen[2] + through * behind[2]]);
     for (const el of els) {
-      if (MEDIA.has(el.localName)) return through > 0.5 ? null : finish();
+      // (a picture nobody can see - a slide waiting its turn at opacity 0 - hides nothing)
+      if (MEDIA.has(el.localName)) {
+        if (opacityOf(el, memo) <= 0.05) continue;
+        return through > 0.5 ? null : finish();
+      }
       const cs = getComputedStyle(el);
       const c = paintOf(cs);
       if (!c) {
-        if (cs.backgroundImage.includes('url(')) return through > 0.5 ? null : finish();
+        if (cs.backgroundImage.includes('url(') && opacityOf(el, memo) > 0.05) return through > 0.5 ? null : finish();
         continue;
       }
       const a = c[3] * opacityOf(el, memo);
@@ -114,16 +118,33 @@
     return through === 1 ? undefined : finish();
   }
 
-  // What a style paints behind its box: [r, g, b, a], a gradient coming out as the average of
-  // its stops. null when it paints nothing, or a picture nobody can judge from here.
+  // What a style paints behind its box, as one flat color: [r, g, b, a]. A gradient counts as
+  // the average of its stops (see-through ones for as little as they cover), laid over the
+  // background color it is painted on top of - a gray panel under a dark gradient is dark.
+  // null when it paints nothing, or a picture nobody can judge from here.
   function paintOf(cs) {
-    const c = parseComputed(cs.backgroundColor);
-    if (c && c[3] > 0.02) return c;
+    const base = parseComputed(cs.backgroundColor);
+    const c = base && base[3] > 0.02 ? base : null;
     const image = cs.backgroundImage;
-    if (!image || image === 'none') return null;
-    const stops = [...image.matchAll(/rgba?\([^)]*\)/g)].map((m) => color.parse(m[0])).filter((x) => x && x[3] >= 0.5);
-    if (!stops.length) return null;
-    return [...[0, 1, 2].map((i) => stops.reduce((sum, x) => sum + x[i], 0) / stops.length), 1];
+    if (!image || image === 'none' || !image.includes('gradient(')) return c;
+    let a = 0;
+    let n = 0;
+    const sum = [0, 0, 0];
+    for (const m of image.matchAll(/rgba?\([^)]*\)/g)) {
+      const stop = color.parse(m[0]);
+      if (!stop) continue;
+      n++;
+      a += stop[3];
+      for (let i = 0; i < 3; i++) sum[i] += stop[i] * stop[3];
+    }
+    if (!n || a / n <= 0.02) return c;
+    const veil = [sum[0] / a, sum[1] / a, sum[2] / a, a / n];
+    if (c) {
+      const alpha = veil[3] + c[3] * (1 - veil[3]);
+      return [...[0, 1, 2].map((i) => (veil[i] * veil[3] + c[i] * c[3] * (1 - veil[3])) / alpha), alpha];
+    }
+    // over a picture, a thin veil says little about what is seen; a thick one says most of it
+    return image.includes('url(') && veil[3] < 0.5 ? null : veil;
   }
   const over = (top, under) => [0, 1, 2].map((i) => top[3] * top[i] + (1 - top[3]) * under[i]);
 
@@ -381,6 +402,8 @@
     return out;
   }
 
+  const describe = (el) => (el ? `${el.localName}${el.id ? `#${el.id}` : ''}${typeof el.className === 'string' && el.className ? `.${el.className.trim().split(/\s+/).slice(0, 2).join('.')}` : ''}`.slice(0, 60) : '-');
+
   // Only elements that actually show text tell us anything about the text color.
   function hasOwnText(el) {
     if (MEDIA.has(el.localName)) return false;
@@ -420,6 +443,8 @@
     }
     const w = innerWidth;
     const h = innerHeight;
+    // (for debugging: what each point of the window came out as, and by which element)
+    const points = always === true ? [] : null;
     if (body && w >= 40 && h >= 40) {
       const stacks = [];
       for (const fx of [0.12, 0.37, 0.63, 0.88]) {
@@ -446,6 +471,7 @@
       for (const els of stacks) {
         const note = { el: null };
         let L = backgroundUnder(els, behind, memo, note);
+        if (points) points.push(`${L === null ? 'picture' : L === undefined ? `nothing (${fallback.toFixed(2)})` : L.toFixed(2)} ${describe(note.el || els[0])}`);
         if (L === null) {
           painted++;
           continue;
@@ -490,6 +516,7 @@
     const stride = Math.ceil(all.length / 32) || 1;
     const evidence = all.filter((_, i) => i % stride === 0).map((el) => new WeakRef(el));
     last = { verdict, view: { dark, light, known }, rest, evidence, walks, ms: Math.round((performance.now() - began) * 10) / 10 };
+    if (points) last.points = points;
     return verdict;
   }
 
@@ -500,14 +527,9 @@
     for (let node = el.parentNode; node; node = node.parentNode || node.host) {
       if (node.nodeType !== 1) continue;
       const cs = getComputedStyle(node);
-      const bg = parseComputed(cs.backgroundColor);
-      if (bg && bg[3] >= 0.5) return lightness(bg);
-      const image = cs.backgroundImage;
-      if (image && image !== 'none') {
-        const stops = [...image.matchAll(/rgba?\([^)]*\)/g)].map((m) => color.parse(m[0])).filter((c) => c && c[3] >= 0.5);
-        if (stops.length) return stops.reduce((sum, c) => sum + lightness(c), 0) / stops.length;
-        return null;
-      }
+      const paint = paintOf(cs);
+      if (paint && paint[3] >= 0.5) return lightness(paint);
+      if (cs.backgroundImage.includes('url(')) return null;
     }
     return pageForcedDark ? 0.18 : (pinned ?? canvasLightness());
   }

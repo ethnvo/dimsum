@@ -7,6 +7,8 @@
 //     (this also sees what the DOM checks cannot: pictures, frames, canvases, ::before boxes)
 //   - "lost": text that stood out from what the screenshot shows behind it before, and does
 //     not any more (text over photos and gradients, which the DOM checks cannot judge)
+//   - "nopic": background pictures an element has on the page as the site styled it, and has
+//     not with our sheets on
 // Every text element is measured twice on the same page: with our stylesheets on, and with
 // them switched off (ours are the adopted sheets with media "screen").
 //
@@ -97,7 +99,61 @@ function measure() {
     return fg && bg && fg[3] >= 0.4 ? { fg: fg.slice(0, 3).map(Math.round), bg: bg.slice(0, 3).map(Math.round), ratio: contrast(fg, bg) } : null;
   });
 
+  // Background pictures: which elements have one (by address), with our sheets on and off.
+  // One that is there on the page as the site styled it and gone with our sheets on is a
+  // picture we lost.
+  const framed = [];
+  for (const el of document.body.querySelectorAll('*')) {
+    if (framed.length >= 1500) break;
+    if (visible(el)) framed.push(el);
+  }
+  const urlsOf = (el) => [...getComputedStyle(el).backgroundImage.matchAll(/url\("([^"]+)"\)/g)].map((m) => m[1].split('#')[0]);
+  const picsAfter = framed.map(urlsOf);
+
   const after = snap();
+  // Every rule - the page's and ours - that matches an element and speaks about its background:
+  // the evidence for why a surface stayed bright (which is often gone at the next visit).
+  const rulesFor = (el) => {
+    const hits = [];
+    const walk = (rules, where, inside) => {
+      for (const r of rules) {
+        if (hits.length > 24) return;
+        if (r.selectorText !== undefined) {
+          let ok = false;
+          try {
+            ok = el.matches(r.selectorText);
+          } catch {
+            /* a selector that only works where it stands */
+          }
+          if (ok) {
+            const said = [];
+            for (const p of r.style) if (/^background-(?:color|image)$/.test(p)) said.push(`${p}: ${r.style.getPropertyValue(p).slice(0, 100)}${r.style.getPropertyPriority(p) ? ' !important' : ''}`);
+            if (said.length) hits.push(`${where}${inside} | ${r.selectorText.slice(0, 80)} { ${said.join('; ')} }`);
+          }
+          if (r.cssRules && r.cssRules.length) walk(r.cssRules, where, inside);
+        } else if (r.cssRules) {
+          walk(r.cssRules, where, `${inside} @${r.constructor.name.replace(/^CSS|Rule$/g, '')}(${String(r.name ?? r.conditionText ?? (r.media && r.media.mediaText) ?? '').slice(0, 40)})`);
+        }
+      }
+    };
+    [...document.styleSheets].forEach((sheet, i) => {
+      try {
+        walk(sheet.cssRules, `page#${i} ${(sheet.href || '<style>').slice(-36)}`, '');
+      } catch {
+        hits.push(`page#${i} unreadable ${String(sheet.href).slice(-50)}`);
+      }
+    });
+    document.adoptedStyleSheets.forEach((sheet, i) => {
+      try {
+        walk(sheet.cssRules, `ours#${i}`, '');
+      } catch {
+        /* not ours to read */
+      }
+    });
+    const own = el.getAttribute('style');
+    if (own && /background/i.test(own)) hits.push(`style="${own.slice(0, 120)}"`);
+    return hits;
+  };
   // large surfaces that are still bright
   const bright = [];
   for (const el of document.body.querySelectorAll('*')) {
@@ -120,7 +176,7 @@ function measure() {
         }
       }
     }
-    if (showing >= 2) bright.push({ el: name(el), bg: bg.slice(0, 3).map(Math.round).join(','), box: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] });
+    if (showing >= 2) bright.push({ el: name(el), bg: bg.slice(0, 3).map(Math.round).join(','), box: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)], why: bright.length < 3 ? rulesFor(el) : [] });
   }
   // (no transitions while switching, or the "before" colors would be the first frame of a fade)
   const still = new CSSStyleSheet();
@@ -128,6 +184,7 @@ function measure() {
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, still];
   for (const s of ours) s.disabled = true;
   const before = snap();
+  const picsBefore = framed.map(urlsOf);
   for (const s of ours) s.disabled = false;
   void getComputedStyle(document.documentElement).opacity;
   document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== still);
@@ -147,7 +204,13 @@ function measure() {
     const fgAfter = parse(getComputedStyle(t.el).color);
     return { el: name(t.el), text: t.text, box: t.box, after: fgAfter && fgAfter[3] >= 0.4 ? fgAfter.slice(0, 3).map(Math.round) : null, before: before[i] ? before[i].fg : null, size: parseFloat(getComputedStyle(t.el).fontSize) };
   });
-  return { texts: texts.length, ours: ours.length, broke, faint, bright, marks };
+  const nopics = [];
+  framed.forEach((el, i) => {
+    // (a dark icon swapped for a light copy of itself is still there: only fewer pictures count)
+    const gone = picsAfter[i].length < picsBefore[i].length ? picsBefore[i].filter((u) => !picsAfter[i].includes(u)) : [];
+    if (gone.length && nopics.length < 20) nopics.push({ el: name(el), url: gone[0].slice(-70), now: getComputedStyle(el).backgroundImage.slice(0, 90), why: nopics.length < 2 ? rulesFor(el) : [] });
+  });
+  return { texts: texts.length, ours: ours.length, broke, faint, bright, nopics, marks };
 }
 
 // Runs in the page: switch our sheets off (true) or back on (false) without any fading in between.
@@ -322,21 +385,28 @@ try {
       row.unreadable = unreadable;
       row.texts = parts.reduce((n, p) => n + p.texts, 0);
       row.ours = parts[0].ours;
-      for (const key of ['broke', 'faint', 'bright']) {
+      for (const key of ['broke', 'faint', 'bright', 'nopics']) {
         const seen = new Set();
-        row[key] = parts.flatMap((p) => p[key]).filter((x) => { const k = `${x.el}|${x.after || x.bg}`; return seen.has(k) ? false : seen.add(k); });
+        row[key] = parts.flatMap((p) => p[key] || []).filter((x) => { const k = `${x.el}|${x.after || x.bg || x.url}`; return seen.has(k) ? false : seen.add(k); });
       }
     } catch (e) {
       row.error = e.message.split('\n')[0].slice(0, 120);
     }
     report.push(row);
     const host = new URL(url).host.replace(/^www\./, '');
-    console.log(`${host.padEnd(30)} ${row.state ? (row.state.active ? `converted ${String(row.state.ms).padStart(4)}ms` : `left alone (${row.state.verdict})`) : 'no state'.padEnd(16)}  texts=${String(row.texts ?? '-').padStart(3)} broke=${row.broke?.length ?? '-'} faint=${row.faint?.length ?? '-'} lost=${row.unreadable?.length ?? '-'} bright=${row.bright?.length ?? '-'}  screen ${row.glare === undefined ? '-' : `${String(Math.round(row.glare * 100)).padStart(2)}% bright (worst ${Math.round(row.worst * 100)}%)`}${row.error ? `  ERROR ${row.error}` : ''}`);
+    console.log(`${host.padEnd(30)} ${row.state ? (row.state.active ? `converted ${String(row.state.ms).padStart(4)}ms` : `left alone (${row.state.verdict})`) : 'no state'.padEnd(16)}  texts=${String(row.texts ?? '-').padStart(3)} broke=${row.broke?.length ?? '-'} faint=${row.faint?.length ?? '-'} lost=${row.unreadable?.length ?? '-'} bright=${row.bright?.length ?? '-'} nopic=${row.nopics?.length ?? '-'}  screen ${row.glare === undefined ? '-' : `${String(Math.round(row.glare * 100)).padStart(2)}% bright (worst ${Math.round(row.worst * 100)}%)`}${row.error ? `  ERROR ${row.error}` : ''}`);
     if (row.worst > 0.08) for (const p of row.patches || []) console.log(`      glare  ${String(p.cells).padStart(3)} cells  ${p.what.slice(0, 80)}`);
     for (const u of (row.unreadable || []).slice(0, 5)) console.log(`      lost   ${u.el.slice(0, 44).padEnd(44)} "${u.text}"  contrast ${u.was} -> ${u.now}  (text ${u.fg} on about ${u.on})`);
     for (const b of (row.broke || []).slice(0, 4)) console.log(`      broke  ${b.el.slice(0, 44).padEnd(44)} "${b.text}"  ${b.before}  ->  ${b.after}`);
     for (const b of (row.faint || []).slice(0, 3)) console.log(`      faint  ${b.el.slice(0, 44).padEnd(44)} "${b.text}"  ${b.before}  ->  ${b.after}`);
-    for (const b of (row.bright || []).slice(0, 3)) console.log(`      bright ${b.el.slice(0, 44).padEnd(44)} ${b.bg}  box ${b.box}`);
+    for (const b of (row.bright || []).slice(0, 3)) {
+      console.log(`      bright ${b.el.slice(0, 44).padEnd(44)} ${b.bg}  box ${b.box}`);
+      for (const line of b.why || []) console.log(`             ${line}`);
+    }
+    for (const b of (row.nopics || []).slice(0, 4)) {
+      console.log(`      nopic  ${b.el.slice(0, 44).padEnd(44)} lost ...${b.url}  now: ${b.now}`);
+      for (const line of b.why || []) console.log(`             ${line}`);
+    }
     await page.close();
   }
 } finally {

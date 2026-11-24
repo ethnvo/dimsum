@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Colors under gradients, and pictures nobody can see</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  .cta { background: #fff; color: #000; border: 0; padding: 8px 14px; }
+  /* ?kind=veiled: a dark app whose big panel is a gray color under a dark gradient */
+  .k-veiled { background: #000; color: #eee; }
+  .k-veiled #side { position: absolute; left: 0; top: 0; width: 25%; height: 100%; background: #121212; }
+  .k-veiled #main { position: absolute; left: 25%; top: 0; width: 75%; height: 100%; background: #121212; }
+  .k-veiled #panel { height: 55%; background: rgb(83, 83, 83) linear-gradient(rgba(0, 0, 0, 0.6) 0%, rgb(18, 18, 18) 100%); }
+  /* ?kind=ghost: a dark app (the page itself paints nothing) with an invisible slide lying over it */
+  .k-ghost #app { position: relative; min-height: 100%; background: #121212; color: #eee; }
+  .k-ghost .slide { position: absolute; inset: 0; opacity: 0; background: url(/gen/photo-sky.png?slide) center / cover; }
+  /* ?kind=tinted: a light page with the faintest of shadows running down it */
+  .k-tinted #app { min-height: 100%; background: #f5f5f5 linear-gradient(rgba(0, 0, 0, 0.04), rgba(0, 0, 0, 0)); color: #111; }
+</style>
+</head>
+<body>
+<script>
+  const kind = new URLSearchParams(location.search).get('kind') || 'veiled';
+  document.body.className = `k-${kind}`;
+  document.body.insertAdjacentHTML('beforeend', {
+    veiled: '<div id="side"><button class="cta">Library</button></div><div id="main"><div id="panel"><h1>Good evening</h1></div><p>More of the app.</p></div>',
+    ghost: '<div id="app"><h1>A dark app</h1><button class="cta">Sign up</button><div class="slide"></div></div>',
+    tinted: '<div id="app"><h1>A light page</h1><button class="cta">Sign up</button></div>',
+  }[kind]);
+</script>
+</body>
+</html>

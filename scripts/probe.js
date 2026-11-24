@@ -1,5 +1,5 @@
 // Load a URL with the extension and evaluate a snippet in the page, for debugging real sites.
-//   node scripts/probe.js <url> '<js expression>' [--scheme=light|dark] [--wait=2500] [--plain] [--builds[=name]] [--var=--name,...]
+//   node scripts/probe.js <url> '<js expression>' [--scheme=light|dark] [--wait=2500] [--plain] [--look] [--builds[=name]] [--var=--name,...]
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -34,6 +34,14 @@ try {
   // --var=--name[,--other]: what the engine takes those custom properties to hold
   const vars = args.find((a) => a.startsWith('--var='));
   if (vars && sw) for (const name of vars.slice(6).split(',')) console.log('var   ', JSON.stringify(await ask({ type: 'dimsum:var', name })));
+  // --look: a fresh look at the page as the detector sees it - the verdict, and what each of
+  // the window's sample points came out as (lightness, and the element that painted it)
+  if (args.includes('--look') && sw) {
+    const look = await ask({ type: 'dimsum:look' });
+    const { points, ...rest } = look || {};
+    console.log('look  ', JSON.stringify(rest));
+    for (const [i, p] of (points || []).entries()) console.log(`  point ${String(i).padStart(2)} (column ${1 + (i >> 2)}, row ${1 + (i & 3)})  ${p}`);
+  }
   // --builds[=filter]: what the engine built for each stylesheet (optionally only those whose name contains the filter)
   const builds = args.find((a) => a.startsWith('--builds'));
   if (builds && sw) {

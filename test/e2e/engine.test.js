@@ -393,3 +393,19 @@ test('a text color given to the root inside a cascade layer is the page\'s say, 
   assert.equal(await colorOf(page, '#plain-shape', 'fill'), INK);
   await page.close();
 });
+
+test('background: var(--x) is converted even when one definition of --x points at an override nobody ever sets', async () => {
+  const page = await open('overridevars', 'override-vars.html');
+  await untilColor(page, 'body', 'background-color', (c) => c && luminance(c) < 0.05);
+  await untilColor(page, '#card', 'background-color', SURFACE, { message: 'the white card to go dark' });
+  assert.ok(luminance(await colorOf(page, '#card', 'color')) > 0.4, 'its words are light');
+  // a container that sets nothing stays see-through, as on the page
+  assert.equal(await colorOf(page, '#bare', 'background-color'), 'rgba(0, 0, 0, 0)');
+  // set later by script: a color for one, a whole background (picture and all) for another
+  await page.evaluate(() => window.setLater());
+  await untilColor(page, '#late', 'background-color', SURFACE, { message: 'the card colored by script to go dark' });
+  await untilStyle(page, '#shot', 'background-image', (v) => /photo-dark\.png/.test(v), { message: 'the picture given by script to be there' });
+  await untilColor(page, '#shot', 'background-color', SURFACE, { message: 'the color that came with the picture to go dark' });
+  assert.equal(await style(page, '#shot', 'background-size'), '30px 30px', 'and nothing else about the background is touched');
+  await page.close();
+});

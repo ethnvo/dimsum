@@ -259,7 +259,9 @@
         if (m) framed.push({ el, url: m[1] });
       }
       if (!framed.length) continue;
-      watched.set(selector, 'asked');
+      // (asked again at the next survey for as long as something here could still get words
+      // of ours: pictures are often there before their captions)
+      let open = false;
       const forTheme = theme;
       const live = () => theme === forTheme && D.engine.isActive();
       // The same class often frames a different picture on every element, each named in that
@@ -275,11 +277,18 @@
           continue;
         }
         const target = `:is(${selector})${mark}`;
-        if (judged.has(target) || !D.images.hasOurText(el)) continue;
+        if (judged.has(target)) continue;
+        if (!D.images.hasOurText(el)) {
+          open = true;
+          continue;
+        }
         judged.add(target);
         D.images.judgeUrl(url).then((v) => live() && isBright(v) && addWash(washRule(target, el, v.light)));
       }
-      if (!shared.length || judged.has(selector) || !shared.every(({ el }) => D.images.hasOurText(el))) continue;
+      const whole = shared.length > 0 && !judged.has(selector) && shared.every(({ el }) => D.images.hasOurText(el));
+      if (shared.length && !judged.has(selector) && !whole) open = true;
+      if (!open) watched.set(selector, 'asked');
+      if (!whole) continue;
       judged.add(selector);
       Promise.all(shared.map(({ url }) => D.images.judgeUrl(url))).then((verdicts) => {
         if (!live() || !verdicts.every(isBright)) return;

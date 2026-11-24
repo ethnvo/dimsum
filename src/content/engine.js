@@ -137,7 +137,9 @@
   function noteDef(name, value) {
     let info = classMemo.get(value);
     if (info === undefined) {
-      info = { shape: cssvalue.shapeOf(value), relurl: value.includes('(') ? cssvalue.urlLevel(value) : 0, refs: null, hard: false };
+      info = { shape: cssvalue.shapeOf(value), relurl: value.includes('(') ? cssvalue.urlLevel(value) : 0, refs: null, hard: false, guarded: false };
+      // --a: var(--b, something): should --b not exist, --a holds the something
+      if (typeof info.shape === 'object') info.guarded = value.includes(',');
       if (info.shape === 'compound') {
         info.hard = !cssvalue.isClean(value); // which part is the color cannot be told without knowing a variable
         if (value.includes('var(')) info.refs = [...new Set([...value.matchAll(/var\(\s*(--[^\s,)]+)/g)].map((m) => m[1]))];
@@ -148,7 +150,7 @@
     let r = registry.get(name);
     let news = false; // learned something about what this variable holds
     if (!r) {
-      registry.set(name, (r = { color: false, other: false, image: false, compound: false, hard: false, relurl: 0, aliases: null, refs: null }));
+      registry.set(name, (r = { color: false, other: false, image: false, compound: false, hard: false, relurl: 0, aliases: null, guarded: null, refs: null }));
       news = true;
     }
     const mention = (other) => {
@@ -164,6 +166,10 @@
       if (!r.aliases || !r.aliases.has(shape.alias)) {
         (r.aliases ||= new Set()).add(shape.alias);
         mention(shape.alias);
+      }
+      if (info.guarded && !(r.guarded && r.guarded.has(shape.alias))) {
+        (r.guarded ||= new Set()).add(shape.alias);
+        news = true;
       }
     } else {
       if (!r.other) news = r.other = true;
@@ -239,7 +245,13 @@
       for (const a of r.aliases) {
         const s = depth < 6 ? varShape(a, depth + 1) : undefined;
         if (!s) {
-          out.open = true;
+          // Defined nowhere: then it is invalid, and what it stands in for with it - it adds
+          // nothing to what this variable can hold. (An override knob nobody turns is the
+          // commonest thing there is: --bg: var(--card-bg).) Should it be defined later, the
+          // rules leaning on it are written again. Two exceptions: it came with a fallback,
+          // which is then what the variable holds (and nobody has looked inside that); or a
+          // stylesheet could not be seen at all, and may be hiding anything.
+          if (copiesOff || (r.guarded && r.guarded.has(a))) out.open = true;
           continue;
         }
         out.color ||= s.color;

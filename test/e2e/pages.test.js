@@ -125,9 +125,10 @@ test('stylesheets served from another origin are converted, imports included', a
 
 test('relative image urls in a cross-origin stylesheet still point at that origin', async () => {
   const page = await converted('xo', 'xo.html');
-  const image = await style(page, '.xo-url', 'background-image');
+  // (on a site already known to be light the page is dark at once; that stylesheet's rules
+  // follow when our copy of it has arrived)
+  const image = await untilStyle(page, '.xo-url', 'background-image', (v) => v.includes('rgb(23, 23, 23)'), { message: 'the gradient from the other origin to be converted' });
   assert.ok(image.includes(`${server.origin('cdn')}/gen/paper.png`), image);
-  assert.ok(image.includes('rgb(23, 23, 23)'), image);
   await page.close();
 });
 

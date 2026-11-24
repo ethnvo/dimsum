@@ -269,6 +269,23 @@ test('a page that is dark by a sheet pinned behind its content is dark all the w
   }
 });
 
+test('a gray color under a dark gradient is the dark it looks like, and a picture nobody can see hides nothing', { timeout: 60000 }, async () => {
+  for (const kind of ['veiled', 'ghost']) {
+    const host = `veiled-${kind}`;
+    const page = await open(host, `veiled.html?kind=${kind}`);
+    await settled(host);
+    await page.waitForTimeout(1500);
+    const st = await state(browser, `${host}.localhost`);
+    assert.equal(st.verdict, 'dark', `${kind}: ${JSON.stringify(st.look)}`);
+    assert.equal(await colorOf(page, '.cta', 'background-color'), WHITE, kind);
+    await page.close();
+  }
+  // ...while a light page with a faint shadow painted down it is as light as ever
+  const page = await open('veiled-tinted', 'veiled.html?kind=tinted');
+  await untilColor(page, '#app', 'background-color', (c) => c && luminance(c) < 0.05, { message: 'the tinted light page to be converted' });
+  await page.close();
+});
+
 test('a long light page under a solid dark interstitial is not taken for a dark page', { timeout: 40000 }, async () => {
   const page = await open('scrim-long', 'scrim.html?kind=solid&long');
   await untilColor(page, 'body', 'background-color', SURFACE, { timeout: 8000, message: 'the page behind the interstitial to be converted' });
