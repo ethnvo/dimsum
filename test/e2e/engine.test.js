@@ -436,3 +436,36 @@ test('a background carried to the edges of the window by a shadow goes dark with
   assert.ok((await style(page, '#ring', 'box-shadow')).startsWith(EDGE), await style(page, '#ring', 'box-shadow'));
   await page.close();
 });
+
+// ---- cost ---------------------------------------------------------------------------------------------
+
+test('writing a stylesheet again because of something learned elsewhere does not read its rules again', async () => {
+  const page = await open('bigtokens', 'big-tokens.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  await page.waitForTimeout(600);
+  const before = (await state(browser, 'bigtokens.localhost')).stats;
+  assert.ok(before.reads >= 300, `the rules were read once: ${before.reads}`);
+  // a variable is given its value on an element: the rule that uses it has to be written again
+  await page.evaluate(() => window.nameIt());
+  await untilColor(page, '#card', 'background-color', SURFACE, { message: 'the card to go dark once its background is named' });
+  const after = (await state(browser, 'bigtokens.localhost')).stats;
+  assert.ok(after.reads - before.reads <= 10, `${after.reads - before.reads} rules read again for one variable`);
+  // ...but a stylesheet that did change is read afresh, and what it now says is followed
+  await page.evaluate(() => window.addRule());
+  await untilColor(page, '#item', 'background-color', (c) => c && c !== SURFACE && luminance(c) < 0.1, { message: 'the rule added by script to take effect, converted' });
+  await page.close();
+});
+
+test('a property registered late makes only the rules that mention it be written again, not every rule on the page', async () => {
+  const page = await open('bigtokens2', 'big-tokens.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  await page.waitForTimeout(600);
+  const before = (await state(browser, 'bigtokens2.localhost')).stats;
+  assert.ok(before.written >= 300, `every rule was written once: ${before.written}`);
+  await page.evaluate(() => window.registerLate());
+  await waitFor(async () => (await state(browser, 'bigtokens2.localhost')).stats.sheets > before.sheets, { message: 'the late stylesheet to be taken in' });
+  await page.waitForTimeout(400);
+  const after = (await state(browser, 'bigtokens2.localhost')).stats;
+  assert.ok(after.written - before.written <= 10, `${after.written - before.written} rules written again because one property was registered`);
+  await page.close();
+});

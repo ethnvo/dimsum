@@ -40,6 +40,10 @@
   let queued = false;
   let pendingCopies = 0;
   let spent = 0; // ms of main-thread time used building overrides, for diagnostics
+  let reads = 0; // how many times a rule's text was asked of the browser, likewise
+  let written = 0; // ...and how many times a rule's twin was worked out (not found in the cache)
+  const keyOf = new WeakMap(); // rule -> its key in the rule cache (see genRule)
+  const registered = new Set(); // properties just found to be registered as not inheriting
   let runs = 0;
   const builds = []; // recent sheet builds, for diagnostics
   let ruleCache = new Map(); // rule text -> { t: override text, defs: custom properties it declares }
@@ -382,8 +386,17 @@
     if (rule instanceof CSSStyleRule) {
       // (a rule with urls in it converts differently depending on where its stylesheet lives)
       // (and one that reads variables, depending on how that place compares with the page's)
-      const text = rule.cssText;
-      const key = text.includes('url(') ? `${text}\n${ctx.baseURL}` : ctx.urlSafety < 2 && text.includes('var(') ? `${text}\n${folderOf(ctx.baseURL)}` : text;
+      // Asking the browser for a rule's text is the costly part of looking a rule up. A sheet
+      // that is being written again for reasons of our own (a variable was learned, a copy
+      // gained a kind) says what it said the last time: each rule is remembered by its key.
+      let key = ctx.trust ? keyOf.get(rule) : undefined;
+      if (key === undefined) {
+        reads++;
+        const text = rule.cssText;
+        key = text.includes('url(') ? `${text}\n${ctx.baseURL}` : ctx.urlSafety < 2 && text.includes('var(') ? `${text}\n${folderOf(ctx.baseURL)}` : text;
+        keyOf.set(rule, key);
+      }
+      if (ctx.hold) ctx.hold.push(rule); // (kept, or the browser would hand out a new object for it next time)
       const hit = ruleCache.get(key);
       if (hit !== undefined) {
         if (hit.defs) for (const name of hit.defs) ctx.bag.defs.add(name);
@@ -393,13 +406,14 @@
       let t = '';
       let defs = null;
       let uses = null;
-      if (INTERESTING.test(text)) {
+      if (INTERESTING.test(key)) {
         // Only cache results that did not depend on something still unsettled.
         const before = ctx.tally.miss + ctx.tally.lossy + ctx.waiting.size;
         const outer = ctx.bag;
         // what this rule (and the rules nested in it) declares, and which variables its output leans on
         ctx.bag = { defs: new Set(), uses: new Set() };
         ctx.selector = rule.selectorText;
+        written++;
         const body = genStyle(rule.style, ctx);
         const kids = rule.cssRules && rule.cssRules.length ? genRules(rule.cssRules, ctx) : '';
         if (ctx.bag.defs.size) defs = [...ctx.bag.defs];
@@ -435,7 +449,7 @@
       // A registered property that does not inherit cannot have inherited copies standing in for it.
       if (rule.inherits === false && !noCopies.has(rule.name)) {
         noCopies.add(rule.name);
-        invalidateAll();
+        registered.add(rule.name); // (what was written with it in mind is written again: see run)
         scheduleAll();
       }
       return '';
@@ -663,7 +677,7 @@
     const media = src.media.mediaText;
     if (PRINT_ONLY.test(media)) return;
     const baseURL = src.href || document.baseURI;
-    const ctx = { theme, baseURL, urlSafety: urlSafetyOf(baseURL), bases, varType, varShape, want, wanted, isolate, unknown: new Set(), waiting: new Set(), tally: { miss: 0, lossy: 0 }, first: { layer: null }, selector: null, noCopies, families, onFamily, copies: !copiesOff, bag: { defs: new Set(), uses: new Set() },
+    const ctx = { theme, baseURL, urlSafety: urlSafetyOf(baseURL), bases, varType, varShape, want, wanted, isolate, unknown: new Set(), waiting: new Set(), tally: { miss: 0, lossy: 0 }, first: { layer: null }, trust: e.same === true, hold: [], selector: null, noCopies, families, onFamily, copies: !copiesOff, bag: { defs: new Set(), uses: new Set() },
       // the folder this stylesheet lives in, by its short name
       baseTag() {
         return tagFor(this.baseURL);
@@ -708,6 +722,7 @@
     e.uses = ctx.bag.uses.size ? ctx.bag.uses : null;
     e.waiting = ctx.waiting.size ? ctx.waiting : null;
     e.layer = ctx.first.layer;
+    e.rules = ctx.hold;
     e.override = text ? sheetFor(text) : null;
   }
 
@@ -725,7 +740,9 @@
       if (!e) entries.set(src, (e = { sig: null, override: null, unknown: null, waiting: null, defs: null, uses: null, why: 'new sheet' }));
       const sig = signature(src);
       if (sig !== e.sig) {
-        e.sig = sig;
+        // (the same as when it was last built: then it is being built again for reasons of our own)
+        e.same = sig === e.built;
+        e.sig = e.built = sig;
         const before = e.override;
         build(e, src);
         if (e.override !== before) changed = true;
@@ -789,7 +806,17 @@
     //    to speak for that kind too (the rules that declare it);
     //  - something new was learned about what a variable holds: whatever was written leaning
     //    on the old picture is stale (the rules that use it, or use something defined by it).
-    for (let pass = 0; (grew.size || reshaped.size) && pass < 6; pass++) {
+    //  - a property turned out to be registered as not inheriting: whatever was written for a
+    //    rule that mentions it (defines it, reads it) was written as if copies of it could be
+    //    inherited. (A rule that does not mention it by name cannot depend on it. Stylesheets
+    //    register dozens at a time: one pass over the cache for all of them.)
+    for (let pass = 0; (grew.size || reshaped.size || registered.size) && pass < 6; pass++) {
+      if (registered.size) {
+        const mentions = new RegExp([...registered].map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'));
+        registered.clear();
+        for (const key of ruleCache.keys()) if (mentions.test(key)) ruleCache.delete(key);
+        for (const e of entries.values()) redo(e, 'property registered');
+      }
       const names = new Set(grew);
       grew.clear();
       const shapes = new Set();
@@ -960,7 +987,7 @@
       }
       if (woke) scheduleAll();
     },
-    stats: () => ({ ms: Math.round(spent), runs, sheets: entries.size, overrides: textSheets.size }),
+    stats: () => ({ ms: Math.round(spent), runs, sheets: entries.size, overrides: textSheets.size, reads, written }),
     builds: () => builds.slice(),
   };
 })();

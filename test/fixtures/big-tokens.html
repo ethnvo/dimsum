@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>A big stylesheet that has to be written again when something is learned late</title>
+<style id="big"></style>
+<script>
+  // 300 rules, and a set of design tokens as long as a design system's
+  let css = 'body { background: #fff; color: #111; margin: 20px; } :root {';
+  for (let i = 0; i < 240; i++) css += `--token-${i}: #${(0xf0f0f0 - i * 257).toString(16)};`;
+  css += '}';
+  for (let i = 0; i < 300; i++) css += `.item-${i} { background-color: var(--token-${i % 240}); border: 1px solid #ddd; color: #${(0x111111 + i * 3).toString(16)}; }`;
+  css += '.card { background: var(--late); padding: 10px; }';
+  document.getElementById('big').textContent = css;
+</script>
+</head>
+<body>
+<div class="card" id="card">A card whose background is only named later</div>
+<div class="item-7" id="item">One of three hundred items</div>
+<script>
+  window.nameIt = () => document.getElementById('card').style.setProperty('--late', '#ffffff');
+  // a stylesheet that arrives late and registers a property that does not inherit (as Tailwind 4 does for its own)
+  window.registerLate = () => document.head.insertAdjacentHTML('beforeend', '<style>@property --spin { syntax: "<angle>"; inherits: false; initial-value: 0deg } .spinner { rotate: var(--spin); background: #fff }</style>');
+  window.addRule = () => document.getElementById('big').sheet.insertRule('.item-7 { background-color: #ffeedd }', document.getElementById('big').sheet.cssRules.length);
+</script>
+</body>
+</html>
