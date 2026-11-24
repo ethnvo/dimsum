@@ -181,12 +181,14 @@ test('a gradient kept in a variable is converted: no dark-turned-light text on a
   await page.close();
 });
 
-test('a variable holding a whole background at once is left exactly as it was', async () => {
+test('a variable holding a whole background, relative picture and all: its color is converted, its picture stays the page\'s', async () => {
   const page = await open('varwhole', 'varmix.html');
   await untilColor(page, 'body', 'background-color', SURFACE);
-  await page.waitForTimeout(300);
-  assert.equal(await colorOf(page, '#whole', 'background-color'), 'rgb(250, 250, 250)');
+  await untilColor(page, '#whole', 'background-color', (c) => c && luminance(c) < 0.05, { message: 'the color part to be converted' });
   assert.match(await style(page, '#whole', 'background-image'), /paper\.png/);
+  assert.equal(await style(page, '#whole', 'background-repeat'), 'repeat');
+  // the light texture is still painted there, and the words on it are light now: it gets a dark wash
+  await untilStyle(page, '#whole', 'box-shadow', (v) => /inset/.test(v), { timeout: 8000, message: 'a wash over the texture' });
   await page.close();
 });
 
@@ -208,12 +210,14 @@ test('a picture whose relative url sits in a variable still loads from next to i
   await page.close();
 });
 
-test('when a variable later turns out to hold several things at once, what was built around it is taken back', async () => {
+test('when a variable later turns out to hold several things at once, what was built around it is built again', async () => {
   const page = await open('varlate', 'varmix.html');
   await untilColor(page, '#late', 'background-color', (c) => c && luminance(c) < 0.05, { message: 'the pill to go dark at first' });
+  assert.equal(await style(page, '#late', 'background-image'), 'none');
   await page.evaluate(() => window.addLate());
-  await untilColor(page, '#late', 'background-color', 'rgb(250, 250, 250)', { message: 'its whole background to be back as the page has it' });
-  assert.match(await style(page, '#late', 'background-image'), /paper\.png/);
+  // the picture the variable now carries must show (the earlier output said "no image here")
+  await untilStyle(page, '#late', 'background-image', (v) => /paper\.png/.test(v), { message: 'its picture to be back as the page has it' });
+  assert.ok(luminance(await colorOf(page, '#late', 'background-color')) < 0.05, 'and its color is still converted');
   await page.close();
 });
 
@@ -281,5 +285,61 @@ test('colors written as light/dark toggles (lightningcss) are converted like any
   assert.ok(luminance(await colorOf(page, '#card', 'color')) > 0.5, 'text is light');
   await untilColor(page, '#direct', 'background-color', (c) => c && luminance(c) < 0.05);
   assert.ok(luminance(await colorOf(page, '#direct', 'color')) > 0.5);
+  await page.close();
+});
+
+test('converting a border or background kept whole in a variable changes its colors and nothing else the page set', async () => {
+  const page = await open('shreset', 'shorthand-reset.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  await untilColor(page, '#b', 'border-top-color', (c) => c && luminance(c) < 0.1, { message: 'the border color to be converted' });
+  const got = (sel, prop) => style(page, sel, prop);
+  assert.equal(await got('#a', 'border-bottom-style'), 'none');
+  assert.equal(await got('#a', 'border-top-style'), 'solid');
+  assert.equal(await got('#b', 'border-top-width'), '5px');
+  assert.equal(await got('#c', 'border-left-width'), '8px');
+  assert.equal(await got('#c', 'border-top-style'), 'dashed');
+  assert.equal(await got('#d', 'background-size'), '50px 50px');
+  assert.equal(await got('#d', 'background-repeat'), 'repeat-x');
+  assert.equal(await got('#e', 'background-position'), '100% 100%');
+  assert.equal(await got('#e', 'background-size'), '10px 10px');
+  assert.equal(await got('#f', 'border-top-style'), 'none');
+  assert.equal(await got('#f', 'border-bottom-style'), 'solid');
+  // and the colors did change
+  for (const sel of ['#a', '#c', '#f']) assert.ok(luminance(await colorOf(page, sel, sel === '#f' ? 'border-bottom-color' : 'border-top-color')) < 0.1, `${sel}: border converted`);
+  assert.ok(luminance(await colorOf(page, '#d', 'background-color')) < 0.05, 'panel color converted');
+  assert.doesNotMatch(await got('#d', 'background-image'), /rgb\(255, 255, 255\)/, 'panel gradient converted');
+  await page.close();
+});
+
+// ---- pictures named by variables must survive the rules around them ----------------------------------
+
+test('a picture named by a variable is not lost to another rule of the same element that paints a plain background', async () => {
+  const page = await open('varpic', 'varpic.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  await untilColor(page, '#plain-a', 'background-color', SURFACE);
+  for (const id of ['#hero', '#pic', '#media']) {
+    await untilStyle(page, id, 'background-image', (v) => /photo-dark\.png/.test(v), { message: `${id}: its picture to be there` });
+  }
+  // a relative address is still resolved next to its stylesheet
+  await untilStyle(page, '#rel', 'background-image', (v) => v === `url("${server.url('varpic', 'sub/pic.png')}")`, { message: '#rel: the picture next to the stylesheet' });
+  await page.close();
+});
+
+test('a variable that is a color by default and a gradient on some elements keeps its gradient there', async () => {
+  const page = await open('varlatepic', 'varpic.html');
+  await untilColor(page, '#plain-a', 'background-color', SURFACE);
+  for (const id of ['#late-in-sheet', '#late-inline']) {
+    await untilStyle(page, id, 'background-image', (v) => /gradient/.test(v), { message: `${id}: its gradient to be there` });
+  }
+  await page.evaluate(() => window.setLater());
+  await untilStyle(page, '#late-script', 'background-image', (v) => /gradient/.test(v), { message: '#late-script: the gradient set by script to show' });
+  assert.equal(await style(page, '#plain-a', 'background-image'), 'none');
+  await page.close();
+});
+
+test('a gradient in a variable is converted even when the variable is only defined after it is used', async () => {
+  const page = await open('varafter', 'varpic.html');
+  await untilColor(page, '#plain-a', 'background-color', SURFACE);
+  await untilStyle(page, '#g', 'background-image', (v) => /gradient/.test(v) && !/rgb\(255, 255, 255\)/.test(v), { message: 'the white gradient to be converted' });
   await page.close();
 });

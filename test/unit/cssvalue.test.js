@@ -407,13 +407,46 @@ test('background: var(--x), where --x holds a gradient: the gradient is read fro
   assert.match(out['background-color'], browserExpr('var(--gold)'), 'invalid as a color where it is a gradient: transparent, as the shorthand had it');
 });
 
-test('a variable that may hold a relative url() is never read from our stylesheet: it would point somewhere else there', () => {
-  const out = decl(cssvalue.shorthand('background', 'var(--photo)', loose()));
-  assert.equal('background-image' in out, false);
+// A relative url() held in a variable is resolved where the variable is *used*. Used from a
+// stylesheet of ours it would be resolved against the page - right only when that comes to the
+// same thing. `urlSafety` says how much does, for the stylesheet being converted: 2 = any
+// relative url (it lives in the page's own folder), 1 = urls from the root (/img/a.png: same
+// site), 0 = none. Where it does not, the variable is read through a copy made for the folder
+// the url has to be resolved against (`baseTag` names it).
+const elsewhere = (extra = {}) => loose({ baseTag: () => 'u1', want: () => {}, ...extra });
+
+test('a variable that may hold a relative url() is read as it is only where that points to the same place', () => {
+  // (shapes[--photo].relurl is "some relative url": a path like ../img/a.png)
+  assert.equal(rw('background-image', 'var(--photo)', loose({ urlSafety: 2 })), 'var(--dimsum-bi-photo, var(--photo))');
+  // elsewhere: through the copy resolved for this stylesheet's folder, and through nothing else
+  assert.equal(rw('background-image', 'var(--photo)', elsewhere()), 'var(--dimsum-bu1-photo)');
+  assert.equal(rw('border-image-source', 'var(--photo)', elsewhere()), 'var(--dimsum-eu1-photo)');
+  const out = decl(cssvalue.shorthand('background', 'var(--photo)', elsewhere()));
+  assert.equal(out['background-image'], 'var(--dimsum-bu1-photo)');
   assert.match(out['background-color'], browserExpr('var(--photo)'));
-  assert.equal(rw('background-image', 'var(--photo)', loose()), false, 'the longhand is left to the page too');
-  assert.equal(rw('background-image', 'var(--never-seen)', loose()), false);
-  assert.equal(rw('border-image-source', 'var(--photo)', loose()), false);
+  // a url from the root is fine on the same site
+  shapes['--rooted'] = { color: false, image: true, compound: false, relurl: 1, open: false };
+  assert.equal(rw('background-image', 'var(--rooted)', elsewhere({ urlSafety: 1 })), 'var(--dimsum-bi-rooted, var(--rooted))');
+  assert.equal(rw('background-image', 'var(--rooted)', elsewhere({ urlSafety: 0 })), 'var(--dimsum-bu1-rooted)');
+});
+
+test('a variable nobody has defined yet is repeated as it stands, and noted', () => {
+  const noted = [];
+  const c = loose({ onLoose: (n) => noted.push(n) });
+  assert.equal(rw('background-image', 'var(--never-seen)', c), null, 'nothing to change');
+  assert.deepEqual(noted, ['--never-seen'], 'so that the rule is written again once it is defined');
+});
+
+test('the copy for another folder holds the url as that folder resolves it', () => {
+  const wanted = new Map([['--photo', new Set(['u1'])]]);
+  const bases = new Map([['u1', 'https://shop.example/assets/css/']]);
+  const out = decl(cssvalue.variants('--photo', 'url(../img/a.png)', loose({ wanted, bases, families: new Map() })));
+  assert.equal(out['--dimsum-bu1-photo'], 'url("https://shop.example/assets/img/a.png")');
+  // a definition that is no picture: the copy says so (and background-image falls back to none, as on the page)
+  assert.equal(decl(cssvalue.variants('--photo', '#fff', loose({ wanted, bases, families: new Map([['--photo', new Set(['u1'])]]) })))['--dimsum-bu1-photo'], 'initial');
+  // gradients in there are converted on the way
+  const mixed = decl(cssvalue.variants('--photo', 'linear-gradient(#fff, #fff), url("pic.png")', loose({ wanted, bases, families: new Map() })));
+  assert.equal(mixed['--dimsum-bu1-photo'], `linear-gradient(${SURFACE}, ${SURFACE}), url("https://shop.example/assets/css/pic.png")`);
 });
 
 test('background: var(--x) is left alone when --x leads somewhere unknown', () => {
@@ -500,14 +533,15 @@ test('background: var(--x, <gradient>): the gradient given as fallback is conver
 
 test('a fallback that is itself a variable is followed', () => {
   assert.equal(rw('background-image', 'var(--never-defined, var(--gold))', loose()), 'var(--dimsum-bi-never-defined, var(--never-defined, var(--dimsum-bi-gold, var(--gold))))');
-  // ...and if that one cannot be vouched for, nothing is said at all
-  assert.equal(rw('background-image', 'var(--never-defined, var(--photo))', loose()), false);
-  assert.equal(rw('background-image', 'var(--never-defined, url(img/a.png))', loose()), false);
+  // one that may hold a relative url: through its copy for this folder
+  assert.equal(rw('background-image', 'var(--never-defined, var(--photo))', elsewhere()), 'var(--dimsum-bi-never-defined, var(--never-defined, var(--dimsum-bu1-photo)))');
+  // a relative url written right there is resolved right there
+  assert.equal(rw('background-image', 'var(--never-defined, url(img/a.png))', loose()), 'var(--dimsum-bi-never-defined, var(--never-defined, url("https://cdn.example.com/css/img/a.png")))');
 });
 
 test('a variable nobody defines, with no fallback, is still left alone', () => {
   assert.deepEqual(cssvalue.shorthand('background', 'var(--never-defined)', loose()), []);
-  assert.equal(rw('background-image', 'var(--never-defined)', loose()), false);
+  assert.equal(rw('background-image', 'var(--never-defined)', loose()), null);
 });
 
 // ---- variables that hold a stretch of a longer value (gradient stops, a whole border) ----------------
@@ -569,24 +603,69 @@ test('a stretch with a relative url in it gets no copy', () => {
   assert.equal(abs['--dimsum-bs-hero'], `url("https://x.example/a.png") no-repeat ${SURFACE}`);
 });
 
-test('background: var(--x), where --x holds a whole background, is repeated through the converted copy', () => {
+// A whole border or background kept in one variable. The shorthand itself is never repeated in
+// our stylesheet (that would reset widths, styles, positions the page set elsewhere): only its
+// color, and for a background its images, are set - read from copies that hold just that part
+// (--dimsum-<k>c-name, --dimsum-<k>m-name), made where the variable is defined.
+
+test('background: var(--x), where --x holds a whole background: only its color and its images are set, from copies of those parts', () => {
   const t = seq();
-  assert.deepEqual(cssvalue.shorthand('background', 'var(--everything)', t.ctx), [{ prop: 'background', value: 'var(--dimsum-bs-everything, var(--everything))' }]);
-  assert.deepEqual(t.asked, ['--everything:s']);
-  // ...unless a relative url may be in there, or it leads somewhere unknown
+  assert.deepEqual(cssvalue.shorthand('background', 'var(--everything)', t.ctx), [
+    { prop: 'background-color', value: 'var(--dimsum-bc-everything)' },
+    { prop: 'background-image', value: 'var(--dimsum-bm-everything)' },
+  ]);
+  assert.deepEqual([...new Set(t.asked)], ['--everything:c', '--everything:m']);
+  // a relative url may be in there: the images are left to the page, the color is still ours
   shapes['--everything-rel'] = { color: true, image: false, compound: true, relurl: true, open: false };
+  assert.deepEqual(cssvalue.shorthand('background', 'var(--everything-rel)', seq().ctx), [{ prop: 'background-color', value: 'var(--dimsum-bc-everything-rel)' }]);
+  // it leads somewhere unknown, or one of its definitions cannot be taken apart: hands off
   shapes['--everything-open'] = { color: true, image: false, compound: true, relurl: false, open: true };
-  assert.deepEqual(cssvalue.shorthand('background', 'var(--everything-rel)', seq().ctx), []);
+  shapes['--everything-hard'] = { color: true, image: false, compound: true, relurl: false, open: false, hard: true };
   assert.deepEqual(cssvalue.shorthand('background', 'var(--everything-open)', seq().ctx), []);
+  assert.deepEqual(cssvalue.shorthand('background', 'var(--everything-hard)', seq().ctx), []);
 });
 
-test('border: var(--x), where --x holds a whole border, is repeated through the converted copy - not painted in the text color', () => {
+test('border: var(--x), where --x holds a whole border: only the color is set - and not to the text color', () => {
   shapes['--hairline'] = { color: true, image: false, compound: true, relurl: false, open: false };
   const t = seq();
-  assert.deepEqual(cssvalue.shorthand('border', 'var(--hairline)', t.ctx), [{ prop: 'border', value: 'var(--dimsum-es-hairline, var(--hairline))' }]);
-  assert.deepEqual(cssvalue.shorthand('border-bottom', 'var(--hairline)', seq().ctx), [{ prop: 'border-bottom', value: 'var(--dimsum-es-hairline, var(--hairline))' }]);
-  t.ctx.want('--hairline', 's');
-  assert.equal(decl(cssvalue.variants('--hairline', '1px solid #ffffff', t.ctx))['--dimsum-es-hairline'], `1px solid ${EDGE}`);
+  assert.deepEqual(cssvalue.shorthand('border', 'var(--hairline)', t.ctx), [{ prop: 'border-color', value: 'var(--dimsum-ec-hairline)' }]);
+  assert.deepEqual(cssvalue.shorthand('border-bottom', 'var(--hairline)', seq().ctx), [{ prop: 'border-bottom-color', value: 'var(--dimsum-ec-hairline)' }]);
+  assert.deepEqual(cssvalue.shorthand('outline', 'var(--hairline)', seq().ctx), [{ prop: 'outline-color', value: 'var(--dimsum-ec-hairline)' }]);
+  shapes['--hairline-hard'] = { color: true, image: false, compound: true, relurl: false, open: false, hard: true };
+  assert.deepEqual(cssvalue.shorthand('border', 'var(--hairline-hard)', seq().ctx), []);
+});
+
+test('the parts are copied where the variable is defined, once asked for', () => {
+  const t = seq();
+  t.ctx.want('--hairline', 'c');
+  const hair = decl(cssvalue.variants('--hairline', '1px solid #ffffff', t.ctx));
+  assert.equal(hair['--dimsum-ec-hairline'], EDGE, 'as a border');
+  assert.equal(hair['--dimsum-bc-hairline'], SURFACE, 'as a background');
+  // no color in it: the copy holds what the shorthand gave instead (the initial value)
+  assert.equal(decl(cssvalue.variants('--hairline', '2px dashed', t.ctx))['--dimsum-ec-hairline'], 'currentcolor');
+  assert.equal(decl(cssvalue.variants('--hairline', 'none', t.ctx))['--dimsum-ec-hairline'], 'currentcolor');
+  // just a color: that is its color
+  assert.equal(decl(cssvalue.variants('--hairline', '#ffffff', t.ctx))['--dimsum-ec-hairline'], EDGE);
+
+  const u = seq();
+  u.ctx.want('--panel', 'c');
+  u.ctx.want('--panel', 'm');
+  const panel = decl(cssvalue.variants('--panel', '#fff linear-gradient(#fff, #fff) no-repeat', u.ctx));
+  assert.equal(panel['--dimsum-bc-panel'], SURFACE);
+  assert.equal(panel['--dimsum-bm-panel'], `linear-gradient(${SURFACE}, ${SURFACE})`);
+  const flat = decl(cssvalue.variants('--panel', '#ffffff', u.ctx));
+  assert.equal(flat['--dimsum-bc-panel'], SURFACE);
+  assert.equal(flat['--dimsum-bm-panel'], 'none');
+  const pic = decl(cssvalue.variants('--panel', 'url(https://x.example/a.png) center / cover', u.ctx));
+  assert.equal(pic['--dimsum-bc-panel'], 'transparent');
+  assert.equal(pic['--dimsum-bm-panel'], 'url("https://x.example/a.png")');
+});
+
+test('a value is clean when it can be taken apart without knowing what a variable holds', () => {
+  assert.equal(cssvalue.isClean('1px solid #ccc'), true);
+  assert.equal(cssvalue.isClean('#fff linear-gradient(var(--a), #eee) no-repeat'), true, 'variables inside a gradient are that gradient\'s business');
+  assert.equal(cssvalue.isClean('1px solid var(--line)'), false);
+  assert.equal(cssvalue.isClean('var(--img) center / cover'), false);
 });
 
 test('--a: var(--b), where --b holds a stretch of a value: the copy of --a reads the copy of --b', () => {

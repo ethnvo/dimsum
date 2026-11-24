@@ -53,7 +53,43 @@
   const declared = new Set(); // custom properties some processed rule declares
   const blind = new Set(); // hrefs of stylesheets we can only know through a fetched copy
   const grew = new Set(); // already-declared properties that gained a kind of copy: their earlier output is stale
-  const looseNames = new Set(); // variables some shorthand was split around, trusting their shape (see cssvalue)
+  const looseNames = new Set(); // variables some rule's output depends on the shape of (see cssvalue)
+  const reshaped = new Set(); // ...of which something new has been learned since: those rules are stale
+  // Where a stylesheet lives, compared with the page: relative urls held in variables mean the
+  // same from a stylesheet of ours (2: all of them, 1: those from the root, 0: none) - see
+  // cssvalue.urlLevel. And a short name for each folder that needs copies resolved for it.
+  const folderOf = (url) => {
+    try {
+      return new URL('.', url).href;
+    } catch {
+      return '';
+    }
+  };
+  function urlSafetyOf(base) {
+    const there = folderOf(base);
+    const here = folderOf(document.baseURI);
+    const page = folderOf(location.href);
+    if (!there || !here) return 0;
+    if (there === here && here === page) return 2;
+    try {
+      const o = new URL(there).origin;
+      return o === new URL(here).origin && o === location.origin ? 1 : 0;
+    } catch {
+      return 0;
+    }
+  }
+  const folderTags = new Map(); // folder url -> tag
+  const bases = new Map(); // tag -> folder url
+  function tagFor(base) {
+    const folder = folderOf(base);
+    let tag = folderTags.get(folder);
+    if (!tag) {
+      tag = `u${folderTags.size + 1}`;
+      folderTags.set(folder, tag);
+      bases.set(tag, folder);
+    }
+    return tag;
+  }
   const aliasedBy = new Map(); // custom property -> the properties whose value mentions it
   const onLoose = (name) => void looseNames.add(name);
   const wanted = new Map(); // custom property -> kinds of copy that are only made on request, and were requested
@@ -99,45 +135,57 @@
   function noteDef(name, value) {
     let info = classMemo.get(value);
     if (info === undefined) {
-      info = { shape: cssvalue.shapeOf(value), relurl: value.includes('(') && cssvalue.hasRelativeUrl(value), refs: null };
-      if (info.shape === 'compound' && value.includes('var(')) info.refs = [...new Set([...value.matchAll(/var\(\s*(--[^\s,)]+)/g)].map((m) => m[1]))];
+      info = { shape: cssvalue.shapeOf(value), relurl: value.includes('(') ? cssvalue.urlLevel(value) : 0, refs: null, hard: false };
+      if (info.shape === 'compound') {
+        info.hard = !cssvalue.isClean(value); // which part is the color cannot be told without knowing a variable
+        if (value.includes('var(')) info.refs = [...new Set([...value.matchAll(/var\(\s*(--[^\s,)]+)/g)].map((m) => m[1]))];
+      }
       if (classMemo.size > 20000) classMemo.clear();
       classMemo.set(value, info);
     }
     let r = registry.get(name);
-    if (!r) registry.set(name, (r = { color: false, other: false, image: false, compound: false, relurl: false, aliases: null, refs: null }));
+    let news = false; // learned something about what this variable holds
+    if (!r) {
+      registry.set(name, (r = { color: false, other: false, image: false, compound: false, hard: false, relurl: 0, aliases: null, refs: null }));
+      news = true;
+    }
+    const mention = (other) => {
+      let up = aliasedBy.get(other);
+      if (!up) aliasedBy.set(other, (up = new Set()));
+      up.add(name);
+      news = true;
+    };
     const shape = info.shape;
-    let worse = false; // learned something that makes splitting a shorthand around it unsafe
-    if (shape === 'color') r.color = true;
-    else if (typeof shape === 'object') {
+    if (shape === 'color') {
+      if (!r.color) news = r.color = true;
+    } else if (typeof shape === 'object') {
       if (!r.aliases || !r.aliases.has(shape.alias)) {
         (r.aliases ||= new Set()).add(shape.alias);
-        let up = aliasedBy.get(shape.alias);
-        if (!up) aliasedBy.set(shape.alias, (up = new Set()));
-        up.add(name);
-        worse = true;
+        mention(shape.alias);
       }
     } else {
-      r.other = true;
-      if (shape === 'image') r.image = true;
-      else if (shape === 'compound' && !r.compound) worse = r.compound = true;
+      if (!r.other) news = r.other = true;
+      if (shape === 'image' && !r.image) news = r.image = true;
+      if (shape === 'compound') {
+        if (!r.compound) news = r.compound = true;
+        if (info.hard && !r.hard) news = r.hard = true;
+      }
     }
-    if (info.relurl && !r.relurl) worse = r.relurl = true;
+    if (info.relurl > r.relurl) {
+      r.relurl = info.relurl;
+      news = true;
+    }
     // everything else the value mentions: what those hold may be part of what this one holds
     if (info.refs) {
       for (const ref of info.refs) {
         if (r.refs && r.refs.has(ref)) continue;
         (r.refs ||= new Set()).add(ref);
-        let up = aliasedBy.get(ref);
-        if (!up) aliasedBy.set(ref, (up = new Set()));
-        up.add(name);
-        worse = true;
+        mention(ref);
       }
     }
-    if (worse && looseNames.size && reachesLoose(name, 0)) {
-      // rules already written on the strength of what this variable used to look like
-      looseNames.clear();
-      invalidateAll();
+    // rules already written on the strength of what this variable used to look like
+    if (news && looseNames.size && reachesLoose(name, 0)) {
+      reshaped.add(name);
       scheduleAll();
     }
   }
@@ -168,13 +216,14 @@
 
   // The finer picture, over every definition seen (and everything those lead to):
   //   color / image: some definition is one;  compound: some definition is several things at once;
+  //   hard: ...and cannot be taken apart without knowing what another variable holds;
   //   relurl: some definition has a relative url() in it;  open: it leads to a variable never seen;
   //   plain: none of that - only ever a single thing that is no color and no image.
   // undefined: never seen at all.
   function varShape(name, depth = 0) {
     const r = registry.get(name);
     if (!r) return undefined;
-    const out = { color: r.color, image: r.image, compound: r.compound, relurl: r.relurl, open: false, plain: false };
+    const out = { color: r.color, image: r.image, compound: r.compound, hard: r.hard, relurl: r.relurl, open: false, plain: false };
     // a relative url, or something never seen, may hide in anything the value mentions
     if (r.refs) {
       for (const ref of r.refs) {
@@ -194,6 +243,7 @@
         out.color ||= s.color;
         out.image ||= s.image;
         out.compound ||= s.compound;
+        out.hard ||= s.hard;
         out.relurl ||= s.relurl;
         out.open ||= s.open;
       }
@@ -310,31 +360,37 @@
   function genRule(rule, ctx) {
     if (rule instanceof CSSStyleRule) {
       // (a rule with urls in it converts differently depending on where its stylesheet lives)
+      // (and one that reads variables, depending on how that place compares with the page's)
       const text = rule.cssText;
-      const key = text.includes('url(') ? `${text}\n${ctx.baseURL}` : text;
+      const key = text.includes('url(') ? `${text}\n${ctx.baseURL}` : ctx.urlSafety < 2 && text.includes('var(') ? `${text}\n${folderOf(ctx.baseURL)}` : text;
       const hit = ruleCache.get(key);
       if (hit !== undefined) {
         if (hit.defs) for (const name of hit.defs) ctx.bag.defs.add(name);
+        if (hit.uses) for (const name of hit.uses) ctx.bag.uses.add(name);
         return hit.t;
       }
       let t = '';
       let defs = null;
+      let uses = null;
       if (INTERESTING.test(text)) {
         // Only cache results that did not depend on something still unsettled.
         const before = ctx.tally.miss + ctx.tally.lossy + ctx.waiting.size;
-        const outer = ctx.bag.defs;
-        ctx.bag.defs = new Set(); // what this rule (and the rules nested in it) declares
+        const outer = ctx.bag;
+        // what this rule (and the rules nested in it) declares, and which variables its output leans on
+        ctx.bag = { defs: new Set(), uses: new Set() };
         ctx.selector = rule.selectorText;
         const body = genStyle(rule.style, ctx);
         const kids = rule.cssRules && rule.cssRules.length ? genRules(rule.cssRules, ctx) : '';
         if (ctx.bag.defs.size) defs = [...ctx.bag.defs];
-        for (const name of ctx.bag.defs) outer.add(name);
-        ctx.bag.defs = outer;
+        if (ctx.bag.uses.size) uses = [...ctx.bag.uses];
+        for (const name of ctx.bag.defs) outer.defs.add(name);
+        for (const name of ctx.bag.uses) outer.uses.add(name);
+        ctx.bag = outer;
         t = body || kids ? `${rule.selectorText}{${body}${kids}}` : '';
         if (ctx.tally.miss + ctx.tally.lossy + ctx.waiting.size !== before) return t;
       }
       if (ruleCache.size > 60000) ruleCache.clear();
-      ruleCache.set(key, { t, defs });
+      ruleCache.set(key, { t, defs, uses });
       return t;
     }
     if (rule instanceof CSSMediaRule) return PRINT_ONLY.test(rule.media.mediaText) ? '' : wrap(`@media ${rule.media.mediaText}`, rule, ctx);
@@ -386,7 +442,7 @@
     } catch {
       return '';
     }
-    const inner = Object.create(ctx, { baseURL: { value: href } });
+    const inner = Object.create(ctx, { baseURL: { value: href }, urlSafety: { value: urlSafetyOf(href) } });
     let text;
     try {
       const sheet = rule.styleSheet;
@@ -499,7 +555,7 @@
     }
     if (c.state === 'pending') ctx.waiting.add(href);
     if (!c.sheet) return '';
-    const inner = Object.create(ctx, { baseURL: { value: href } });
+    const inner = Object.create(ctx, { baseURL: { value: href }, urlSafety: { value: urlSafetyOf(href) } });
     let out = '';
     for (const imp of c.imports) {
       if (blind.has(href)) blind.add(imp.href);
@@ -569,7 +625,17 @@
     if (src.disabled) return;
     const media = src.media.mediaText;
     if (PRINT_ONLY.test(media)) return;
-    const ctx = { theme, baseURL: src.href || document.baseURI, varType, varShape, onLoose, want, wanted, isolate, unknown: new Set(), waiting: new Set(), tally: { miss: 0, lossy: 0 }, selector: null, noCopies, families, onFamily, copies: !copiesOff, bag: { defs: new Set() },
+    const baseURL = src.href || document.baseURI;
+    const ctx = { theme, baseURL, urlSafety: urlSafetyOf(baseURL), bases, varType, varShape, want, wanted, isolate, unknown: new Set(), waiting: new Set(), tally: { miss: 0, lossy: 0 }, selector: null, noCopies, families, onFamily, copies: !copiesOff, bag: { defs: new Set(), uses: new Set() },
+      // the folder this stylesheet lives in, by its short name
+      baseTag() {
+        return tagFor(this.baseURL);
+      },
+      // a rule's output leans on what this variable is known to hold
+      onLoose(name) {
+        looseNames.add(name);
+        this.bag.uses.add(name);
+      },
       // a picture whose address sits in a variable is painted behind whatever this rule
       // selects: what it is will only be known once it is on the page (see bgimages.watch)
       onImageVar() {
@@ -602,6 +668,7 @@
     if (text && media && media !== 'all') text = `@media ${media}{${text}}`;
     if (ctx.unknown.size) e.unknown = ctx.unknown;
     e.defs = ctx.bag.defs.size ? ctx.bag.defs : null;
+    e.uses = ctx.bag.uses.size ? ctx.bag.uses : null;
     e.waiting = ctx.waiting.size ? ctx.waiting : null;
     e.override = text ? sheetFor(text) : null;
   }
@@ -617,7 +684,7 @@
     let changed = false;
     for (const src of sources) {
       let e = entries.get(src);
-      if (!e) entries.set(src, (e = { sig: null, override: null, unknown: null, waiting: null, defs: null, why: 'new sheet' }));
+      if (!e) entries.set(src, (e = { sig: null, override: null, unknown: null, waiting: null, defs: null, uses: null, why: 'new sheet' }));
       const sig = signature(src);
       if (sig !== e.sig) {
         e.sig = sig;
@@ -679,20 +746,33 @@
     const list = [...dirty];
     dirty.clear();
     for (const s of list) syncScope(s);
-    // A property that gained a kind of converted copy: every earlier declaration of it now has
-    // to speak for that kind too. Redo just the rules and sheets that declare it.
-    for (let pass = 0; grew.size && pass < 6; pass++) {
+    // Two reasons to write rules again that are not in the page's stylesheets themselves:
+    //  - a property gained a kind of converted copy: every earlier declaration of it now has
+    //    to speak for that kind too (the rules that declare it);
+    //  - something new was learned about what a variable holds: whatever was written leaning
+    //    on the old picture is stale (the rules that use it, or use something defined by it).
+    for (let pass = 0; (grew.size || reshaped.size) && pass < 6; pass++) {
       const names = new Set(grew);
       grew.clear();
-      for (const [key, v] of ruleCache) if (v.defs && v.defs.some((name) => names.has(name))) ruleCache.delete(key);
+      const shapes = new Set();
+      const climb = (name, depth) => {
+        if (shapes.has(name)) return;
+        shapes.add(name);
+        const up = depth < 6 && aliasedBy.get(name);
+        if (up) for (const n of up) climb(n, depth + 1);
+      };
+      for (const name of reshaped) climb(name, 0);
+      reshaped.clear();
+      for (const [key, v] of ruleCache) {
+        if ((v.defs && v.defs.some((name) => names.has(name))) || (v.uses && v.uses.some((name) => shapes.has(name)))) ruleCache.delete(key);
+      }
+      const touches = (set, among) => {
+        if (set) for (const name of set) if (among.has(name)) return true;
+        return false;
+      };
       for (const e of entries.values()) {
-        if (!e.defs) continue;
-        for (const name of e.defs) {
-          if (names.has(name)) {
-            redo(e, 'copies grew');
-            break;
-          }
-        }
+        if (touches(e.defs, names)) redo(e, 'copies grew');
+        else if (touches(e.uses, shapes)) redo(e, 'variable reshaped');
       }
       for (const s of scopes.all()) syncScope(s);
       D.inline.reconsider();
@@ -807,6 +887,7 @@
     varType,
     varShape,
     onLoose,
+    bases,
     want,
     wanted,
     isolate,

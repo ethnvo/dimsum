@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Pictures named by variables, next to rules that say otherwise</title>
+<link rel="stylesheet" href="sub/varpic.css">
+</head>
+<body>
+<section class="section hero" id="hero" style="--hero:url(/gen/photo-dark.png?hero)">a white base class, a picture from a variable</section>
+<div class="tile pic" id="pic" style="--pic:url(/gen/photo-dark.png?pic)">a gradient by default, a picture where one is named</div>
+<div class="plainbg media" id="media" style="--media:url(/gen/photo-dark.png?media)">a whole background after a plain one</div>
+<div class="base rel" id="rel">a picture next to its stylesheet</div>
+<div class="a late-in-sheet" id="late-in-sheet">a color by default; a gradient for this class, further down the sheet</div>
+<div class="a" id="late-inline" style="--bg:linear-gradient(rgb(16, 32, 48), rgb(48, 64, 80))">the same, set on the element</div>
+<div class="a" id="late-script">the same, set by script later</div>
+<div class="a" id="plain-a">just the color</div>
+<div class="g" id="g">a gradient defined after it is used</div>
+<script>
+  window.setLater = () => document.getElementById('late-script').style.setProperty('--bg', 'linear-gradient(rgb(16, 32, 48), rgb(48, 64, 80))');
+</script>
+</body>
+</html>

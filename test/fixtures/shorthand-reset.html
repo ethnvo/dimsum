@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>A whole border or background in one variable, and what the page says after it</title>
+<style>
+  :root { --hair: 1px solid #cccccc; --panel: #ffffff linear-gradient(#ffffff, #eeeeee) no-repeat; }
+  body { background: #fff; color: #111; margin: 20px; }
+  div { padding: 10px; margin: 6px 0; }
+  .a { border: var(--hair); border-bottom: none; }
+  .b { border: var(--hair); }
+  .b { border-width: 5px; }
+  .c { border: var(--hair); border-left-width: 8px; border-style: dashed; }
+  .d { background: var(--panel); background-size: 50px 50px; background-repeat: repeat-x; height: 40px; }
+  .e { background: var(--panel); height: 40px; }
+  .e { background-position: right bottom; background-size: 10px 10px; }
+</style>
+</head>
+<body>
+<div class="a" id="a">a: no bottom border</div>
+<div class="b" id="b">b: a later rule makes it 5px wide</div>
+<div class="c" id="c">c: 8px on the left, dashed</div>
+<div class="d" id="d">d</div>
+<div class="e" id="e">e</div>
+<div id="f" style="border:var(--hair);border-top:none">f: inline, no top border</div>
+</body>
+</html>

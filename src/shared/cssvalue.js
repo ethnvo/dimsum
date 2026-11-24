@@ -169,25 +169,29 @@
   }
 
   // A relative url() means different things in different stylesheets, and one held in a custom
-  // property is resolved where the property is *used*: read through var() from a stylesheet of
-  // ours it would point somewhere else than it does for the page. So values that may contain
-  // one are never copied and never read from our sheets.
+  // property is resolved where the property is *used*. Used from a stylesheet of ours, it is
+  // resolved against the page. That is the same thing only if the stylesheet being converted
+  // sits in the page's own folder - or, for a url that starts at the root (/img/a.png), on the
+  // page's own site. `ctx.urlSafety` says which holds (2, 1 or 0); a value that may contain a
+  // url beyond that is neither copied nor read as it stands from a stylesheet of ours.
+  //   urlLevel: 0 - no relative url; 1 - from the root; 2 - relative to a folder
   const ABSOLUTE = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
-  function hasRelativeUrl(value) {
-    if (!/url\(|image-set\(/i.test(value)) return false;
-    for (const m of value.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']*))/gi)) {
-      const u = (m[1] ?? m[2] ?? m[3] ?? '').trim();
-      if (u && !ABSOLUTE.test(u)) return true;
-    }
+  function urlLevel(value) {
+    if (!/url\(|image-set\(/i.test(value)) return 0;
+    let level = 0;
+    const note = (text) => {
+      const u = text.trim();
+      if (u && !ABSOLUTE.test(u)) level = Math.max(level, u[0] === '/' ? 1 : 2);
+    };
+    for (const m of value.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']*))/gi)) note(m[1] ?? m[2] ?? m[3] ?? '');
     if (/image-set\(/i.test(value)) {
       // bare strings in image-set() are urls too
-      for (const m of value.matchAll(/(?:image-set\(|,)\s*(?:"([^"]*)"|'([^']*)')/gi)) {
-        const u = (m[1] ?? m[2]).trim();
-        if (u && !ABSOLUTE.test(u)) return true;
-      }
+      for (const m of value.matchAll(/(?:image-set\(|,)\s*(?:"([^"]*)"|'([^']*)')/gi)) note(m[1] ?? m[2]);
     }
-    return false;
+    return level;
   }
+  const hasRelativeUrl = (value) => urlLevel(value) > 0;
+  const urlOk = (level, ctx) => (level === true ? 2 : level | 0) <= (ctx.urlSafety || 0);
 
   // true / false / undefined (unknown). Unknown names are reported through ctx.unknown, and
   // every such look-up is counted in ctx.tally.miss: a result that depended on one is only
@@ -245,46 +249,58 @@
   };
   // One thing at a time wherever it is defined, and every definition seen.
   const isSingle = (shape) => !!shape && !shape.compound && !shape.open;
-  // A variable standing where an image goes, read through our converted copy of it; what it
-  // names as fallback is converted on the spot. null when that cannot be done safely (see
-  // hasRelativeUrl): the variable has to be one whose every definition has been seen - or one
-  // that has none at all and says itself what to use instead.
+  // A variable standing where an image goes. What is written depends on what is known of it
+  // (and the rule is noted, to be written again when more is):
+  //   - never defined, or holding more than an image: as it stands
+  //   - an image: through our converted copy of it, itself as fallback
+  //   - an image whose url would mean something else in a stylesheet of ours (see urlLevel):
+  //     through the copy made for the folder this stylesheet lives in, and nothing else
+  // What the variable names as its own fallback is converted on the spot. null: not a variable.
   function imageVar(kind, k, ctx, depth = 0) {
     const name = varName(k);
-    // (whether or not it can be read from here: the caller may want to know that whatever this
-    // rule selects has a picture behind it that no stylesheet names)
-    if (name && ctx.onImageVar) ctx.onImageVar(name);
-    if (!name || !hasCopy(name, ctx) || hasRelativeUrl(k.s)) return null;
-    const shape = shapeFor(k, ctx);
-    const comma = k.s.indexOf(',');
-    if (shape ? !isSingle(shape) || shape.relurl : !(comma > 0 && ctx.varShape)) return null;
-    let own = k.s;
-    if (comma > 0) {
-      const fallback = depth < 4 ? imageValue(kind, scan(k.s.slice(comma + 1, -1)), ctx, depth + 1) : false;
-      if (fallback === false) return null;
-      if (fallback !== null) own = `${k.s.slice(0, comma + 1)} ${fallback.trim()})`;
-    }
+    if (!name) return null;
+    // (the caller may want to know that whatever this rule selects has a picture behind it
+    // that no stylesheet names)
+    if (ctx.onImageVar) ctx.onImageVar(name);
     if (ctx.onLoose) ctx.onLoose(name);
+    const comma = k.s.indexOf(',');
+    let fallback = null;
+    if (comma > 0 && depth < 4) fallback = imageValue(kind, scan(k.s.slice(comma + 1, -1)), ctx, depth + 1, true);
+    const own = fallback === null ? k.s : `${k.s.slice(0, comma + 1)} ${fallback.trim()})`;
+    const shape = shapeFor(k, ctx);
+    const known = shape ? isSingle(shape) : comma > 0 && !!ctx.varShape;
+    if (!known || !hasCopy(name, ctx)) return own;
+    if (shape && !urlOk(shape.relurl, ctx)) {
+      if (!ctx.baseTag) return own;
+      const tag = ctx.baseTag();
+      if (ctx.want) ctx.want(name, tag);
+      if (ctx.touched) ctx.touched.n++;
+      return comma > 0 ? `var(${copyName(kind, name, tag)}, ${(fallback === null ? k.s.slice(comma + 1, -1) : fallback).trim()})` : `var(${copyName(kind, name, tag)})`;
+    }
     if (ctx.touched) ctx.touched.n++;
     return `var(${copyName(kind, name, 'i')}, ${own})`;
   }
-  // Converts a value made of images (gradients, urls, variables holding either). Returns the new
-  // text, null when nothing changes, or false when the value must not be repeated in a
-  // stylesheet of ours at all.
-  function imageValue(kind, tokens, ctx, depth = 0) {
+  // Converts a value made of images (gradients, urls, variables holding either). Returns the
+  // new text, or null when nothing changes. `urls`: having made a relative url absolute counts
+  // as a change (it does where the text ends up inside something of ours).
+  function imageValue(kind, tokens, ctx, depth = 0, urls = false) {
+    const before = urls ? tokens.map((k) => k.s).join('') : '';
     let swapped = false;
     for (let i = 0; i < tokens.length; i++) {
       const k = tokens[i];
       if (!isSubst(k)) continue;
       const name = varName(k);
-      if (name && ctx.varType && ctx.varType(name) === true) continue; // a color: no image either way
+      if (name && ctx.varType && ctx.varType(name) === true) {
+        if (ctx.onLoose) ctx.onLoose(name);
+        continue; // a color: no image either way
+      }
       const s = imageVar(kind, k, ctx, depth);
-      if (s === null) return false;
+      if (s === null || s === k.s) continue;
       tokens[i] = { t: 'raw', s };
       swapped = true;
     }
     const res = walk(tokens, kind, ctx, false);
-    return res.changed || swapped ? res.text : null;
+    return res.changed || swapped || (urls && res.text !== before) ? res.text : null;
   }
   // A variable that holds a stretch of a longer value - gradient stops, a whole border, a
   // whole background - with colors somewhere inside. Its converted copy (--dimsum-<k>s-name)
@@ -305,7 +321,8 @@
     const shape = shapeFor(k, ctx);
     // (asked for by callers whose output is a whole value: there the variable has to be one
     // whose every definition has been seen, or one that names its own fallback)
-    if (guard && (shape ? shape.relurl || shape.open : comma < 0)) {
+    if (ctx.onLoose) ctx.onLoose(name);
+    if (guard && (shape ? !urlOk(shape.relurl, ctx) || shape.open : comma < 0)) {
       guard.unsafe = true;
       return k.s;
     }
@@ -389,7 +406,7 @@
   // declaration of --x speaks for every kind of copy --x has anywhere (ctx.families remembers
   // which: 'p' plain, 'h' hsl components, 'r' rgb components) - a converted value where it
   // can, `initial` where it cannot, which sends uses back to the live conversion.
-  const WRAP = { p: '', h: 'h', r: 'r', i: 'i', s: 's' };
+  const WRAP = { p: '', h: 'h', r: 'r', i: 'i', s: 's', c: 'c', m: 'm' };
   function variants(name, value, ctx) {
     if (!SAFE_NAME.test(name) || name.startsWith('--dimsum-')) return [];
     const v = value.trim();
@@ -400,7 +417,7 @@
     const made = new Set();
     const emit = (family, valueFor) => {
       made.add(family);
-      for (const kind of KINDS) out.push({ prop: copyName(kind, name, WRAP[family]), value: valueFor(kind) });
+      for (const kind of KINDS) out.push({ prop: copyName(kind, name, WRAP[family] ?? family), value: valueFor(kind) });
     };
 
     if (WIDE.has(low)) {
@@ -419,7 +436,7 @@
         if (!componentsOnly && substType(k, ctx) !== false) emit('p', (kind) => useVar(kind, k, ctx));
         if (theirs && SAFE_NAME.test(target)) {
           for (const f of theirs) {
-            if (f === 'p' || f === 's') continue; // ('s' is made on request, further down)
+            if (f === 'p' || f === 's' || f === 'c' || f === 'm') continue; // (those are made on request, further down)
             if (f === 'i') {
               emit('i', (kind) => `var(${copyName(kind, target, 'i')})`);
               continue;
@@ -438,7 +455,7 @@
           if (m && m.slice(1).every((x) => Number(x) <= 255)) [family, rgba] = ['r', color.parse(`rgb(${v})`)];
         }
         if (rgba) emit(family, (kind) => color.format(color.transform(kind, rgba, ctx.theme)));
-        else if (v.includes('(') && shapeOf(v) === 'image' && !hasRelativeUrl(v)) {
+        else if (v.includes('(') && shapeOf(v) === 'image' && urlOk(urlLevel(v), ctx)) {
           // gradients: a converted copy per use (only if converting changes anything)
           const tokens = scan(v);
           const per = {};
@@ -453,10 +470,68 @@
       }
     }
 
+    const asked = ctx.wanted ? ctx.wanted.get(name) : null;
+    // The color this value gives a shorthand ('c'), and the images it gives a background
+    // ('m'), where a shorthand somewhere is nothing but this variable (see shorthand).
+    if (asked && !WIDE.has(low) && (asked.has('c') || asked.has('m'))) {
+      const cls = classify(v);
+      const part = { c: {}, m: {} };
+      for (const kind of KINDS) {
+        part.c[kind] = 'initial';
+        part.m[kind] = 'initial';
+      }
+      if (cls === 'color') {
+        for (const kind of KINDS) {
+          part.c[kind] = convertColor(kind, v, ctx);
+          part.m[kind] = 'none';
+        }
+      } else if (typeof cls === 'object') {
+        // --a: var(--b): the parts of --b
+        if (SAFE_NAME.test(cls.alias)) {
+          for (const f of ['c', 'm']) {
+            if (!asked.has(f)) continue;
+            if (ctx.want) ctx.want(cls.alias, f);
+            for (const kind of KINDS) part[f][kind] = `var(${copyName(kind, cls.alias, f)})`;
+          }
+        }
+      } else if (v && isClean(v)) {
+        // taken apart the way the shorthand itself would be
+        const quiet = Object.create(ctx, { touched: { value: null }, kind: { value: undefined } });
+        const as = (prop, c) => Object.fromEntries(shorthand(prop, v, c).map((d) => [d.prop, d.value]));
+        const bg = as('background', quiet);
+        part.c.bg = bg['background-color'] ?? 'transparent';
+        part.c.border = as('border', quiet)['border-color'] ?? 'currentcolor';
+        // (images with a relative url in them are not ours to repeat, see urlLevel - and where
+        // one may be about, nothing reads this copy)
+        if (urlOk(urlLevel(v), ctx)) {
+          part.m.bg = bg['background-image'] ?? 'none';
+          part.m.fg = as('background', Object.create(quiet, { kind: { value: 'fg' } }))['background-image'] ?? 'none';
+        }
+      }
+      for (const f of ['c', 'm']) if (asked.has(f) && !made.has(f)) emit(f, (kind) => part[f][kind]);
+    }
     // A converted copy of the whole value as a stretch of something longer, where one was asked
     // for (see seqVar). Kinds for which converting changes nothing say so with `initial`.
-    const asked = ctx.wanted ? ctx.wanted.get(name) : null;
-    if (asked && asked.has('s') && !made.has('s') && !WIDE.has(low) && v && !hasRelativeUrl(v)) {
+    // The value as an image for a stylesheet that lives in another folder than the page: its
+    // relative urls resolved the way that folder resolves them (see imageVar). One copy per
+    // folder that asked.
+    if (asked && !WIDE.has(low) && v && ctx.bases) {
+      for (const f of asked) {
+        if (f[0] !== 'u' || made.has(f)) continue;
+        const base = ctx.bases.get(f);
+        if (!base) continue;
+        const cls = classify(v);
+        if (typeof cls === 'object') {
+          if (!SAFE_NAME.test(cls.alias)) continue;
+          if (ctx.want) ctx.want(cls.alias, f);
+          emit(f, (kind) => `var(${copyName(kind, cls.alias, f)})`);
+        } else if (cls === 'other' && shapeOf(v) === 'image') {
+          const there = Object.create(ctx, { baseURL: { value: base } });
+          emit(f, (kind) => walk(scan(v), kind, there, false).text);
+        }
+      }
+    }
+    if (asked && asked.has('s') && !made.has('s') && !WIDE.has(low) && v && urlOk(urlLevel(v), ctx)) {
       const tokens = scan(v);
       const per = {};
       let any = false;
@@ -479,7 +554,7 @@
         set.add(f);
         if (ctx.onFamily) ctx.onFamily(name, f);
       }
-      if (set) for (const f of set) if (!made.has(f)) for (const kind of KINDS) out.push({ prop: copyName(kind, name, WRAP[f]), value: 'initial' });
+      if (set) for (const f of set) if (!made.has(f)) for (const kind of KINDS) out.push({ prop: copyName(kind, name, WRAP[f] ?? f), value: 'initial' });
     }
     return out;
   }
@@ -537,8 +612,10 @@
           out += s;
           continue; // an absolutized url alone is not a reason to emit anything
         } else if (isSubst(k)) {
-          if (all || substType(k, ctx) === true) s = useVar(kind, k, ctx);
-          else if (stretch) s = seqVar(kind, k, ctx, depth, guard);
+          if (all || substType(k, ctx) === true) {
+            if (stretch && ctx.onLoose && varName(k)) ctx.onLoose(varName(k)); // (should it turn out to be more than a color)
+            s = useVar(kind, k, ctx);
+          } else if (stretch) s = seqVar(kind, k, ctx, depth, guard);
         }
       }
       if (s !== k.s) changed = true;
@@ -569,8 +646,6 @@
       const out = convertColor(kind, k.s, ctx);
       return out === k.s ? null : out;
     }
-    // (false: a variable stands where an image goes and cannot be read safely from a stylesheet
-    // of ours - the declaration must not be repeated there at all, see hasRelativeUrl)
     if (info.mode === 'image') return imageValue(kind, tokens, ctx);
     const res = walk(tokens, kind, ctx, info.mode === 'colors');
     return res.changed ? res.text : null;
@@ -618,14 +693,37 @@
       out.push({ prop, value: walk(tokens, 'border', ctx, true).text });
       return out;
     }
+    // what follows depends on what the variables in the value are known to hold: note them, so
+    // the rule is written again when more is known
+    if (ctx.onLoose) for (const k of parts) if (isSubst(k) && varName(k)) ctx.onLoose(varName(k));
 
     // The whole value is one variable that holds everything at once (a whole background, a
-    // whole border): repeat the shorthand through the variable's converted copy, or not at all.
+    // whole border). The shorthand must not be repeated here - coming after every rule of the
+    // page, it would reset widths, styles and positions the page set elsewhere. Only its color
+    // (and a background's images) are set, read from copies that hold just those parts, made
+    // where the variable is defined (see variants). Where a definition has no such part its
+    // copy says so, and the longhand falls back to its initial value - which is what the
+    // shorthand gave it.
     if (parts.length === 1 && isSubst(parts[0]) && (prop === 'background' || BORDER_LIKE[prop])) {
-      const shape = shapeFor(parts[0], ctx);
+      const k = parts[0];
+      const shape = shapeFor(k, ctx);
       if (shape && shape.compound) {
-        const whole = wholeVar(prop === 'background' ? ctx.kind || 'bg' : 'border', parts[0], ctx);
-        if (whole) out.push({ prop, value: whole });
+        const name = varName(k);
+        if (!name || shape.open || shape.hard || !hasCopy(name, ctx) || k.s.includes(',')) return out;
+        if (ctx.onLoose) ctx.onLoose(name);
+        if (ctx.touched) ctx.touched.n++;
+        if (ctx.want) ctx.want(name, 'c');
+        if (prop !== 'background') {
+          out.push({ prop: BORDER_LIKE[prop], value: `var(${copyName('border', name, 'c')})` });
+          return out;
+        }
+        out.push({ prop: 'background-color', value: `var(${copyName('bg', name, 'c')})` });
+        if (urlOk(shape.relurl, ctx)) {
+          if (ctx.want) ctx.want(name, 'm');
+          out.push({ prop: 'background-image', value: `var(${copyName(ctx.kind === 'fg' ? 'fg' : 'bg', name, 'm')})` });
+        }
+        // (whatever this rule selects may have a picture behind it that no stylesheet names)
+        if (ctx.onImageVar) ctx.onImageVar(name);
         return out;
       }
     }
@@ -820,6 +918,10 @@
     return modes.map((m) => (DARKENING.test(m) ? 'normal' : m)).join(', ');
   }
 
+  // Can this value be taken apart (which part is the color, which the image) without knowing
+  // what some variable holds? Variables inside a gradient do not count: they are colors there.
+  const isClean = (value) => !solid(scan(value.trim())).some(isSubst);
+
   // Takes the @import statements off a stylesheet's text (a stylesheet built from text cannot
   // have any) and says what they were: { body, imports: [{ href, media, layer, supports }] }.
   // The address may be quoted or not, inside url() or not - and may well have a semicolon in
@@ -848,5 +950,5 @@
   const shorthandsFor = (longhand) => SHORTHANDS_FOR[longhand] || [];
   const isShorthand = (prop) => prop === 'background' || prop === 'text-decoration' || prop === '-webkit-text-stroke' || prop in BORDER_LIKE || COLOR_LISTS.has(prop);
 
-  D.cssvalue = { PROPS, rewrite, shorthand, variants, verbatim, absolutizeUrls, parseDeclarations, attrSelector, classify, shapeOf, hasRelativeUrl, takeImports, blend, shorthandsFor, isShorthand, soleUrl, scan };
+  D.cssvalue = { PROPS, rewrite, shorthand, variants, verbatim, absolutizeUrls, parseDeclarations, attrSelector, classify, shapeOf, isClean, hasRelativeUrl, urlLevel, takeImports, blend, shorthandsFor, isShorthand, soleUrl, scan };
 })();

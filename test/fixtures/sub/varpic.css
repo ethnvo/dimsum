@@ -1,0 +1,25 @@
+/* Lives in a subdirectory: relative addresses in here are relative to /sub/. */
+body { background: #fff; color: #111; margin: 20px; }
+div, section { min-height: 50px; margin: 8px 0; }
+
+/* a base class that paints white, and another class that names the picture through a variable */
+.section { background: #fff; }
+.hero { background-image: var(--hero); background-size: cover; }
+.tile { background-image: linear-gradient(#fff, #eee); }
+.pic { background-image: var(--pic); }
+.plainbg { background: #fafafa; }
+.media { background: var(--media) center / cover; }
+
+/* a picture next to this stylesheet, named in a variable defined here */
+:root { --one: url(pic.png); }
+.base { background: #fff; }
+.rel { background-image: var(--one); }
+
+/* a variable that is a color by default and a picture on some elements */
+:root { --bg: #ffffff; }
+.a { background: var(--bg); }
+.late-in-sheet { --bg: linear-gradient(rgb(16, 32, 48), rgb(48, 64, 80)); }
+
+/* a gradient in a variable that is only defined further down */
+.g { background-image: var(--later); }
+:root { --later: linear-gradient(#ffffff, #eeeeee); }

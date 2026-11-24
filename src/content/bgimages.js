@@ -234,7 +234,7 @@
       for (const el of els) {
         if (++seen > 8) break;
         const r = el.getBoundingClientRect();
-        if (r.width < 200 || r.height < 60) continue;
+        if (r.width < 120 || r.height < 20 || r.width * r.height < 6000) continue; // (an icon, not a backdrop)
         const m = /^url\("([^"]+)"\)$/.exec(getComputedStyle(el).backgroundImage);
         if (!m || !D.images.hasText(el)) continue;
         watched.set(selector, 'asked');
