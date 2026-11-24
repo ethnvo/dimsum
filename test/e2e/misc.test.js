@@ -86,7 +86,7 @@ test('the per-site memory is trimmed to the most recently seen sites, settings a
   const sw = await browser.worker();
   // start from no site notes at all (earlier tests in this file left a few)
   await sw.evaluate(async () => chrome.storage.local.remove(Object.keys(await chrome.storage.local.get(null)).filter((k) => k.startsWith('v:'))));
-  const items = { 's:keep.example': { mode: 'off' } };
+  const items = { 's:keep.example': { mode: 'off' }, settings: { imageStrength: 0.3 } };
   for (let i = 0; i < 30; i++) items[`v:old${i}.example`] = { v: i % 2 ? 'dark' : 'light', t: 1000 + i };
   await setStorage(browser, items);
   await sw.evaluate(() => globalThis.Dimsum.pruneVerdicts(10));
@@ -94,5 +94,36 @@ test('the per-site memory is trimmed to the most recently seen sites, settings a
   const left = Object.keys(all).filter((k) => /^v:old\d+\.example$/.test(k)).sort();
   assert.deepEqual(left, [20, 21, 22, 23, 24, 25, 26, 27, 28, 29].map((i) => `v:old${i}.example`).sort());
   assert.deepEqual(all['s:keep.example'], { mode: 'off' });
-  assert.equal(typeof all.settings, 'object');
+  assert.deepEqual(all.settings, { imageStrength: 0.3 });
+  await setStorage(browser, { settings: {} });
+});
+
+test('the early backdrop uses the background the user chose, not the default', async () => {
+  const lum = ([r, g, b]) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  try {
+    await setStorage(browser, { settings: { surface: 0.12 } });
+    const page = await open('veilcolor', 'slow.html');
+    await untilColor(page, 'body', 'background-color', (c) => c && c !== SURFACE && c !== WHITE);
+    await waitFor(() => page.evaluate(() => localStorage.getItem('dimsum') === 'l'), { message: 'the site to be remembered as light' });
+    // Same site, but a stylesheet address not fetched before: after it arrives (~400ms) the
+    // page can paint, while our copy of it takes another ~400ms. The backdrop covers that gap.
+    const shots = [];
+    const started = Date.now();
+    const nav = page.goto(server.url('veilcolor', 'slow2.html'), { waitUntil: 'load' });
+    while (Date.now() - started < 1800) {
+      try {
+        const px = decodePng(await page.screenshot()).at(500, 350);
+        shots.push([Date.now() - started, px]);
+      } catch {
+        /* navigation in flight */
+      }
+    }
+    await nav;
+    const inGap = shots.filter(([done]) => done > 430 && done < 780);
+    assert.ok(inGap.length >= 2, `too few frames in the gap: ${shots.map(([t]) => t)}`);
+    for (const [done, px] of shots) assert.ok(lum(px) < 0.07, `frame finished at ${done}ms is ${px}; the default backdrop is 23,23,23`);
+    await page.close();
+  } finally {
+    await setStorage(browser, { settings: {} });
+  }
 });

@@ -167,8 +167,3 @@ async function pruneVerdicts(max = 4000) {
 }
 globalThis.Dimsum.pruneVerdicts = pruneVerdicts;
 chrome.runtime.onStartup.addListener(() => pruneVerdicts().catch(() => {}));
-
-chrome.runtime.onInstalled.addListener(async () => {
-  const cur = await chrome.storage.local.get(settings.SETTINGS_KEY);
-  if (!cur[settings.SETTINGS_KEY]) await chrome.storage.local.set({ [settings.SETTINGS_KEY]: { ...settings.DEFAULTS } });
-});

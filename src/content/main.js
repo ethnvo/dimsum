@@ -49,14 +49,27 @@
 
   scopes.addProvider((scope) => (veil && scope === document ? [veil] : null));
 
-  function showVeil() {
-    if (veil) return;
+  const veilCss = () => {
     const bg = color.format(color.transform('bg', [255, 255, 255, 1], theme));
     const fg = color.format(color.transform('fg', [0, 0, 0, 1], theme));
-    veil = scopes.createSheet(`:root{color-scheme:dark !important}html,body{background-color:${bg} !important;color:${fg} !important}`);
+    return `:root{color-scheme:dark !important}html,body{background-color:${bg} !important;color:${fg} !important}`;
+  };
+  let veilKey = '';
+
+  function showVeil() {
+    if (veil) return;
+    veil = scopes.createSheet(veilCss());
+    veilKey = theme.key;
     if (!scopes.isRunning()) scopes.start();
     else scopes.apply(document);
     veilTimer = setTimeout(hideVeil, 3000);
+  }
+  // The veil may go up before the settings are in; repaint it once they are.
+  function tintVeil() {
+    if (veil && veilKey !== theme.key) {
+      veil.replaceSync(veilCss());
+      veilKey = theme.key;
+    }
   }
   function hideVeil() {
     if (!veil) return;
@@ -225,6 +238,7 @@
 
   function configure() {
     theme = color.makeTheme({ surface: settings.surface, text: settings.text });
+    tintVeil();
     let next = 'auto';
     why = null;
     if (!settings.enabled) [next, why] = ['off', 'disabled'];
