@@ -3,15 +3,20 @@
 Dark mode for Chrome that knows when to stay out of the way.
 
 - **Sites that are already dark are left alone.** Dimsum looks at what a page actually
-  paints. If the site has its own dark theme, nothing is touched: no recolored buttons, no
-  double-darkening. It keeps watching, so flipping a site's own theme switch just works.
+  paints - the whole page, not just the first screen, so a dark banner on top of a white
+  site does not fool it. If the site has its own dark theme, nothing is touched: no
+  recolored buttons, no double-darkening. It keeps watching, so flipping a site's own theme
+  switch, or moving between a dark and a light screen of an app, just works.
 - **Light sites are restyled, not inverted.** Every color in the site's CSS is converted on
   its own: white surfaces go dark, text goes light, brand colors keep their hue, borders
   and shadows stay subtle. Photos and video are never touched by this.
 - **Bright images are tamed.** A product shot on a white background, a scanned page, a
-  screenshot of a light app: dimmed, more the whiter it is. Ordinary photos are not. Dark
-  logos and icons on transparent backgrounds are flipped to light so they don't vanish.
-  This also runs on sites that are dark by themselves.
+  screenshot of a light app: the white is dimmed, more the whiter the picture is, while the
+  colors in it are left alone (a green rug on white keeps its green). Ordinary photos are
+  not touched. Dark logos and line drawings on transparent backgrounds are flipped to light
+  so they don't vanish; diagrams and dark products with nothing behind them get a light
+  backing instead, so their black lettering stays readable. This also runs on sites that
+  are dark by themselves.
 - **No white flash** on sites it has seen before.
 - **The page's DOM is never modified.** No injected elements, attributes or inline styles,
   so editors, frameworks and anything that saves the page's HTML are unaffected.
@@ -56,12 +61,27 @@ converted or not, so a twin can never outrank a rule the original lost to.)
   copy; anything only the browser can resolve (`color-mix()`, colors assembled from several
   variables) is wrapped in a CSS relative-color expression it evaluates per element. Either
   way design tokens that change at runtime keep working.
+- Variables that hold more than one color get converted copies too: gradients, the stops
+  Tailwind assembles its gradients from, a whole `border` or `background` kept in one
+  variable, and the `var(--light, A) var(--dark, B)` pairs that lightningcss writes for
+  `light-dark()`.
+- Whether a page is already dark is judged from what it paints (shadow roots included),
+  with Dimsum's own stylesheets switched off for the moment of looking. While they are off
+  no CSS transition can start, so the page does not flicker and is not told about
+  transitions it never asked for. A converted page is only looked at again for a reason:
+  the site switched themes, what made it look light is gone, it navigated.
 - Inline styles and old color attributes get rules keyed on the attribute text itself
   (`[style*=";background-color: rgb(255, 255, 255);"]`), images get rules keyed on their
   `src`.
+- Dimming the white of a picture without dulling its colors takes an SVG filter. It lives
+  in a `data:` URL, so nothing is added to the page - but a site's Content-Security-Policy
+  may forbid `data:` images, and trying anyway would only send the site a violation
+  report. The worker therefore reads the CSP headers each page arrives with (it observes
+  them; it cannot change requests), and where `data:` is not allowed, or not known to be,
+  plain `brightness()` is used instead.
 - Stylesheets and images on other origins are fetched by the background worker, without
   cookies. Stylesheets are read as text. Images come back as a handful of statistics; the one
-  exception is a small dark icon used as a CSS background, which comes back as a recolored
+  exception is a dark icon used as a CSS background, which comes back as a recolored
   copy. A public page cannot make the worker fetch anything from your private network.
 
 Nothing leaves your machine. The only things stored are your settings, a per-site
@@ -74,7 +94,12 @@ start dark before settings load).
 - Charts keep their light-theme colors: ones drawn by script read their colors from
   JavaScript, and an inline SVG that paints its own white backing is left alone on purpose
   (its dark marks are meant to sit on that white).
-- Text over a bright photo is handled by dimming the photo hard, which is safe but not pretty.
+- Text over a bright photo is handled by darkening the photo, which is safe but not pretty.
+- A picture whose address is a relative `url()` kept in a CSS variable is left exactly as
+  the page has it (Chrome resolves such addresses where the variable is used, so Dimsum
+  cannot repeat them from its own stylesheets); a gradient in the same declaration then
+  stays unconverted too.
+- Maps and other canvases stay bright (see simple invert), as do ads in frames.
 - Rules inside an anonymous `@layer` are not converted (there is no way to rejoin such a layer).
 - A stylesheet whose rules are edited in place by script, without rules being added or
   removed, is not re-read.
@@ -91,7 +116,10 @@ npx playwright install chromium
 npm test            # unit tests: color math, CSS value rewriting, image classification
 npm run test:e2e    # browser tests against the fixture pages, headless
 node scripts/shots.js --scheme=dark https://example.com   # screenshot real sites into .shots/
-node scripts/probe.js <url> '<js>'                         # evaluate something on a converted page
+node scripts/audit.js url...                               # look for damage on real sites: lost text, bright patches
+node scripts/timeline.js <url>                             # what Dimsum decided, moment by moment
+node scripts/restcheck.js url...                           # the below-the-fold guess against the truth
+node scripts/probe.js <url> '<js>' [--var=--x] [--builds]  # evaluate something on a converted page
 node scripts/bench.js                                      # main-thread cost on a heavy synthetic page
 npm run icons       # regenerate icons/
 ```
