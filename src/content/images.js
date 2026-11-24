@@ -94,7 +94,8 @@
       // sits on it: then it has to go dark enough to read that text.
       if (!(verdict.light >= 0.5) || !D.engine.isActive()) return;
       const over = textOver(img);
-      if (over === null || over < 0.6 || over > textLightness + 0.03) return;
+      if (over !== null && over < 0.6) return again(img);
+      if (over === null || over > textLightness + 0.03) return;
       return put(sel, `${sel}{filter:brightness(${+Math.max(0.3, Math.min(0.7, 0.34 / verdict.light)).toFixed(2)}) !important}`);
     }
     const size = Math.max(img.width, img.height);
@@ -113,7 +114,7 @@
       const over = textOver(img);
       if (over !== null && over < 0.6) {
         if (applied.delete(sel)) rebuild();
-        return;
+        return again(img);
       }
       underText = over !== null && D.engine.isActive() && over <= textLightness + 0.03;
     }
@@ -260,14 +261,64 @@
     } else apply(img, sel, v);
   }
 
-  function watch(img) {
-    if (shown.has(img)) return consider(img);
-    io.observe(img);
+  // ---- videos and canvases ---------------------------------------------------------------------
+  // What they show cannot be measured (or changes by the frame). But words on top of them tell:
+  // if the site put dark words there - words we have since turned light - then what is under
+  // them is light, and has to be darkened for those words to be read.
+  function mediaSelector(el) {
+    const tag = el.localName;
+    if (el.id) return `${tag}#${CSS.escape(el.id)}`;
+    for (const attr of ['src', 'poster']) {
+      const value = el.getAttribute(attr);
+      if (value && value.length <= 400) return `${tag}[${attr}="${quote(value)}"]`;
+    }
+    const classes = [...el.classList].slice(0, 8);
+    return classes.length ? `${tag}.${classes.map((c) => CSS.escape(c)).join('.')}` : null;
+  }
+  function considerMedia(el) {
+    if (!active || !el.isConnected) return;
+    const sel = mediaSelector(el);
+    if (!sel) return;
+    const over = D.engine.isActive() ? textOver(el) : null;
+    if (over !== null && over < 0.6) return again(el); // still dark: conversion may be on its way
+    if (over === null || over > textLightness + 0.03) {
+      if (applied.delete(sel)) rebuild();
+      return;
+    }
+    // how bright it is right now, where that can be read off (a 2d canvas, a video from the
+    // same site); a middling guess where it cannot
+    let b = 0.45;
+    try {
+      const w = el.videoWidth || el.width || 0;
+      const h = el.videoHeight || el.height || 0;
+      const stats = w && h ? measureHere(el, w, h) : null;
+      if (stats && stats.ink > 30 && stats.transparentFrac < 0.5) b = Math.max(0.3, Math.min(0.7, 0.34 / Math.max(stats.meanL, 0.01)));
+    } catch {
+      /* not ours to read */
+    }
+    put(sel, `${sel}{filter:brightness(${+b.toFixed(2)}) !important}`);
+  }
+
+  // Text over a picture that is still dark although we are converting the page: its stylesheet
+  // may simply not have been converted yet. Look again a little later, a few times.
+  const tries = new WeakMap();
+  function again(el) {
+    const n = tries.get(el) || 0;
+    if (n >= 3 || !D.engine.isActive()) return;
+    tries.set(el, n + 1);
+    setTimeout(() => (el.localName === 'img' ? consider(el) : considerMedia(el)), 1500);
+  }
+
+  const isMedia = (el) => el.localName === 'video' || el.localName === 'canvas';
+  const look = (el) => (isMedia(el) ? considerMedia(el) : consider(el));
+  function watch(el) {
+    if (shown.has(el)) return look(el);
+    io.observe(el);
   }
 
   function scan(node) {
-    if (node.nodeType === 1 && node.localName === 'img') watch(node);
-    if (node.firstElementChild) for (const img of node.querySelectorAll('img')) watch(img);
+    if (node.nodeType === 1 && (node.localName === 'img' || isMedia(node))) watch(node);
+    if (node.firstElementChild) for (const el of node.querySelectorAll('img, video, canvas')) watch(el);
   }
 
   const listening = new WeakSet();
@@ -301,7 +352,7 @@
         if (!e.isIntersecting) continue;
         io.unobserve(e.target);
         shown.add(e.target);
-        consider(e.target);
+        look(e.target);
       }
     }, { rootMargin: '400px' });
     scopes.all().forEach(scan);

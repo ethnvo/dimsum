@@ -21,6 +21,16 @@
 <div class="inline-banner" id="inline-banner" style="background-image: url(/gen/photo-sky.png?inline)"><span id="inline-banner-text">Dark words on a photo set in the style attribute</span></div>
 <div class="var-banner" id="var-banner" style="--pic: url(/gen/photo-sky.png?var)"><span id="var-banner-text">Dark words on a photo named by a variable</span></div>
 <div class="var-banner" id="var-plain" style="--pic: url(/gen/photo-dark.png?var); color: #eee"><span>Light words on a dark photo: nothing to do</span></div>
+<!-- moving pictures and drawn ones: nothing can be measured, but dark words on them say they are light -->
+<div class="hero"><video id="vid" class="clip wide" poster="/gen/photo-sky.png?poster" muted playsinline style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none"></video><h2 id="vid-text">Dark words over a video</h2></div>
+<div class="hero"><video id="vid-light" class="clip" poster="/gen/photo-dark.png?poster" muted playsinline style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></video><h2 style="color:#fff">White words the site put over a dark video</h2></div>
+<video id="vid-alone" class="clip alone" poster="/gen/photo-sky.png?poster2" muted playsinline width="240" height="90"></video>
+<div class="hero"><canvas id="cv" width="480" height="110" style="position:absolute;inset:0"></canvas><h2 id="cv-text">Dark words over something drawn</h2></div>
+<script>
+  const pen = document.getElementById('cv').getContext('2d');
+  pen.fillStyle = '#f2f4f8';
+  pen.fillRect(0, 0, 480, 110);
+</script>
 <img id="sky-alone" src="/gen/photo-sky.png?alone" width="240" height="90" alt="">
 <a id="strip" href="#" style="display:inline-block;width:60px;height:60px;background-image:url(/gen/sprite-strip.png);background-size:60px 900px"></a>
 <a id="strip-xo" href="#" style="display:inline-block;width:60px;height:60px;background-image:url({{cdn}}/gen/sprite-strip.png);background-size:60px 900px"></a>

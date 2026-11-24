@@ -114,10 +114,27 @@ test('...and for one set in a style attribute, or named by a variable: dark enou
   await page.close();
 });
 
+test('a video or a canvas with words on it that we turned light is darkened too; one with white words of its own, or none, is not', async () => {
+  const page = await openOvertext();
+  for (const id of ['vid', 'cv']) {
+    const b = brightness(await untilStyle(page, `#${id}`, 'filter', (f) => brightness(f) < 1, { timeout: 8000, message: `#${id} to be dimmed` }));
+    assert.ok(b <= 0.6, `#${id}: ${b}`);
+  }
+  await page.locator('#cv').scrollIntoViewIfNeeded();
+  const box = await page.locator('#cv').boundingBox();
+  const behind = lum(await pixel(page, box.x + box.width - 8, box.y + box.height - 8));
+  const text = luminance(await colorOf(page, '#cv-text', 'color'));
+  assert.ok((text + 0.05) / (behind + 0.05) >= 3.5, `text ${text.toFixed(2)} on ${behind.toFixed(2)}`);
+  assert.equal(await style(page, '#vid-light', 'filter'), 'none');
+  assert.equal(await style(page, '#vid-alone', 'filter'), 'none');
+  await page.close();
+});
+
 test('a dark logo shipped as a tall strip of animation frames is flipped to light like any other dark icon', async () => {
   const page = await openOvertext();
   for (const id of ['#strip', '#strip-xo']) {
     await untilStyle(page, id, 'background-image', (v) => /^url\("data:image\/png/.test(v), { timeout: 8000, message: `${id}: a light copy of the strip` });
+    await page.locator(id).scrollIntoViewIfNeeded();
     const box = await page.locator(id).boundingBox();
     const mark = await pixel(page, box.x + 30, box.y + 30);
     assert.ok(mark[0] > 180, `${id}: the mark is light now, ${mark}`);
