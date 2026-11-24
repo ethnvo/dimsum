@@ -1,0 +1,450 @@
+// The engine. For every stylesheet the page has, it builds one override stylesheet holding
+// the same selectors (inside the same @media / @layer / nesting context) with only the
+// converted color declarations, and adopts it after the page's own sheets. Because every
+// override sits right behind its original with identical selector, importance and context,
+// whichever rule the page's cascade picked, its converted twin wins - nothing else changes.
+// The page's stylesheets themselves are never modified.
+(() => {
+  const D = (globalThis.Dimsum ||= {});
+  const { cssvalue, scopes } = D;
+  const { PROPS } = cssvalue;
+
+  const INTERESTING = /color|background|border|outline|shadow|fill|stroke|column-rule|text-decoration|--/i;
+  const PRINT_ONLY = /^\s*(only\s+)?print\s*$/i;
+  const BASE_CSS = ':root{color-scheme:dark !important}';
+
+  let active = false;
+  let theme = null;
+  let base = null;
+  let timer = 0;
+  let queued = false;
+  let pendingCopies = 0;
+  let ruleCache = new Map(); // rule text -> override text
+  const entries = new Map(); // source sheet -> { sig, override, unknown, waiting }
+  const scopeSources = new Map(); // scope -> source sheets, in cascade order
+  const textSheets = new Map(); // override text -> shared sheet
+  const copies = new Map(); // href -> { sheet, imports } | { state }
+  const registry = new Map(); // custom property -> what its values look like
+  const classMemo = new Map();
+  const probed = new Set();
+  const dirty = new Set();
+  const settleListeners = [];
+
+  // ---- what custom properties hold -------------------------------------------------------
+
+  function noteDef(name, value) {
+    let cls = classMemo.get(value);
+    if (cls === undefined) {
+      cls = cssvalue.classify(value);
+      if (classMemo.size > 20000) classMemo.clear();
+      classMemo.set(value, cls);
+    }
+    let r = registry.get(name);
+    if (!r) registry.set(name, (r = { color: false, other: false, aliases: null }));
+    if (cls === 'color') r.color = true;
+    else if (cls === 'other') r.other = true;
+    else (r.aliases ||= new Set()).add(cls.alias);
+  }
+
+  // true: holds colors. false: holds something else (or both - not worth the risk). undefined: never seen.
+  function varType(name, depth = 0) {
+    const r = registry.get(name);
+    if (!r) return undefined;
+    if (r.color) return !r.other;
+    if (r.aliases && depth < 6) {
+      let any = false;
+      for (const a of r.aliases) {
+        const t = varType(a, depth + 1);
+        if (t === false) return false;
+        if (t === true) any = true;
+      }
+      if (any) return !r.other;
+    }
+    return r.other ? false : undefined;
+  }
+
+  // ---- generating override text -----------------------------------------------------------
+
+  const prio = (style, name) => (style.getPropertyPriority(name) ? ' !important' : '');
+
+  function genStyle(style, ctx) {
+    let out = '';
+    let handled = null;
+    let clip;
+    for (let i = 0, n = style.length; i < n; i++) {
+      const name = style[i];
+      if (name.charCodeAt(0) === 45 && name.charCodeAt(1) === 45) {
+        noteDef(name, style.getPropertyValue(name));
+        continue;
+      }
+      if (name === 'color-scheme') {
+        if (!/^(only\s+)?dark$/i.test(style.getPropertyValue(name).trim())) out += `color-scheme:dark${prio(style, name)};`;
+        continue;
+      }
+      if (!(name in PROPS)) continue;
+      const value = style.getPropertyValue(name);
+      if (value === '') {
+        // The value is locked inside a shorthand that uses var(); read the shorthand instead.
+        for (const sh of cssvalue.shorthandsFor(name)) {
+          const raw = style.getPropertyValue(sh);
+          if (!raw) continue;
+          if (!(handled ||= new Set()).has(sh)) {
+            handled.add(sh);
+            for (const d of cssvalue.shorthand(sh, raw, ctx)) out += `${d.prop}:${d.value}${prio(style, name)};`;
+          }
+          break;
+        }
+        continue;
+      }
+      let c = ctx;
+      if (name === 'background-image' && value !== 'none') {
+        // A gradient clipped to the glyphs is the text color, not a background.
+        if (clip === undefined) clip = style.getPropertyValue('background-clip') === 'text' || style.getPropertyValue('-webkit-background-clip') === 'text';
+        if (clip) c = Object.create(ctx, { kind: { value: 'fg' } });
+      }
+      const next = cssvalue.rewrite(name, value, c);
+      if (next !== null) out += `${name}:${next}${prio(style, name)};`;
+    }
+    return out;
+  }
+
+  const has = (name) => typeof globalThis[name] === 'function';
+  const is = (rule, name) => has(name) && rule instanceof globalThis[name];
+
+  function genRules(rules, ctx) {
+    let out = '';
+    for (let i = 0, n = rules.length; i < n; i++) out += genRule(rules[i], ctx);
+    return out;
+  }
+
+  function wrap(prelude, rule, ctx) {
+    const inner = genRules(rule.cssRules, ctx);
+    return inner ? `${prelude}{${inner}}` : '';
+  }
+
+  function genRule(rule, ctx) {
+    if (rule instanceof CSSStyleRule) {
+      const key = rule.cssText;
+      let t = ruleCache.get(key);
+      if (t !== undefined) return t;
+      if (!INTERESTING.test(key)) {
+        t = '';
+      } else {
+        const unknownBefore = ctx.unknown.size;
+        const waitingBefore = ctx.waiting;
+        const body = genStyle(rule.style, ctx);
+        const kids = rule.cssRules && rule.cssRules.length ? genRules(rule.cssRules, ctx) : '';
+        t = body || kids ? `${rule.selectorText}{${body}${kids}}` : '';
+        if (ctx.unknown.size !== unknownBefore || ctx.waiting !== waitingBefore || t.includes('url(')) return t;
+      }
+      if (ruleCache.size > 60000) ruleCache.clear();
+      ruleCache.set(key, t);
+      return t;
+    }
+    if (rule instanceof CSSMediaRule) return PRINT_ONLY.test(rule.media.mediaText) ? '' : wrap(`@media ${rule.media.mediaText}`, rule, ctx);
+    if (rule instanceof CSSSupportsRule) return wrap(`@supports ${rule.conditionText}`, rule, ctx);
+    if (rule instanceof CSSKeyframesRule) return genKeyframes(rule, ctx);
+    if (rule instanceof CSSImportRule) return genImport(rule, ctx);
+    if (is(rule, 'CSSLayerBlockRule')) return wrap(`@layer ${rule.name}`, rule, ctx);
+    if (is(rule, 'CSSContainerRule')) return wrap(`@container ${rule.conditionText}`, rule, ctx);
+    if (is(rule, 'CSSStartingStyleRule')) return wrap('@starting-style', rule, ctx);
+    if (is(rule, 'CSSScopeRule')) return rule.start ? wrap(`@scope (${rule.start})${rule.end ? ` to (${rule.end})` : ''}`, rule, ctx) : '';
+    if (is(rule, 'CSSNestedDeclarations')) return genStyle(rule.style, ctx);
+    return '';
+  }
+
+  // A later @keyframes with the same name replaces the earlier one, so the copy must be complete.
+  function genKeyframes(rule, ctx) {
+    const key = rule.cssText;
+    if (!INTERESTING.test(key)) return '';
+    let any = false;
+    let body = '';
+    for (const frame of rule.cssRules) {
+      const extra = genStyle(frame.style, ctx);
+      if (extra) any = true;
+      const own = frame.style.cssText;
+      body += `${frame.keyText}{${own}${own && !own.trim().endsWith(';') ? ';' : ''}${extra}}`;
+    }
+    return any ? `@keyframes ${CSS.escape(rule.name)}{${body}}` : '';
+  }
+
+  function genImport(rule, ctx) {
+    let href;
+    try {
+      href = new URL(rule.href, ctx.baseURL).href;
+    } catch {
+      return '';
+    }
+    const inner = Object.create(ctx, { baseURL: { value: href } });
+    let text;
+    try {
+      const sheet = rule.styleSheet;
+      text = sheet ? genRules(sheet.cssRules, inner) : '';
+    } catch {
+      text = genCopy(href, ctx);
+    }
+    if (!text) return '';
+    if (rule.supportsText) text = `@supports (${rule.supportsText}){${text}}`;
+    if (rule.layerName !== null && rule.layerName !== undefined) text = `@layer ${rule.layerName}{${text}}`;
+    const media = rule.media && rule.media.mediaText;
+    if (media && media !== 'all') text = PRINT_ONLY.test(media) ? '' : `@media ${media}{${text}}`;
+    return text;
+  }
+
+  // ---- stylesheets we may not read (other origins): fetch a copy through the worker ---------
+
+  function requestCopy(href) {
+    copies.set(href, { state: 'pending' });
+    pendingCopies++;
+    D.bridge
+      .fetchCss(href)
+      .then((text) => {
+        if (typeof text !== 'string') throw new Error('no css');
+        const imports = [];
+        const body = text.replace(/@import\s+(?:url\(\s*)?(["']?)([^"')\s;]+)\1\s*\)?([^;]*);/gi, (_, _q, url, tail) => {
+          const cond = tail.trim();
+          try {
+            imports.push({ href: new URL(url, href).href, media: /layer|supports/i.test(cond) ? '' : cond });
+          } catch {
+            /* bad url */
+          }
+          return '';
+        });
+        const sheet = new CSSStyleSheet({ baseURL: href });
+        sheet.replaceSync(body);
+        copies.set(href, { sheet, imports });
+      })
+      .catch(() => copies.set(href, { state: 'failed' }))
+      .finally(() => {
+        pendingCopies--;
+        for (const e of entries.values()) if (e.waiting) e.sig = null;
+        scheduleAll();
+      });
+  }
+
+  function genCopy(href, ctx) {
+    let c = copies.get(href);
+    if (!c) {
+      requestCopy(href);
+      c = copies.get(href);
+    }
+    if (c.state === 'pending') ctx.waiting = true;
+    if (!c.sheet) return '';
+    const inner = Object.create(ctx, { baseURL: { value: href } });
+    let out = '';
+    for (const imp of c.imports) {
+      const t = genCopy(imp.href, ctx);
+      if (t) out += imp.media && imp.media !== 'all' ? (PRINT_ONLY.test(imp.media) ? '' : `@media ${imp.media}{${t}}`) : t;
+    }
+    return out + genRules(c.sheet.cssRules, inner);
+  }
+
+  // ---- keeping overrides in step with the page's sheets ------------------------------------
+
+  function sheetFor(text) {
+    let s = textSheets.get(text);
+    if (!s) {
+      if (textSheets.size > 600) {
+        const live = new Set();
+        for (const e of entries.values()) if (e.override) live.add(e.override);
+        for (const [k, v] of textSheets) if (!live.has(v)) textSheets.delete(k);
+      }
+      s = scopes.createSheet(text);
+      textSheets.set(text, s);
+    }
+    return s;
+  }
+
+  function signature(src) {
+    let rules;
+    try {
+      rules = src.cssRules;
+    } catch {
+      const c = src.href ? copies.get(src.href) : null;
+      return `x|${src.href}|${src.disabled}|${src.media.mediaText}|${c ? c.state || 'ready' : 'none'}|${theme.key}`;
+    }
+    const n = rules.length;
+    let tail = '';
+    if (n) {
+      const last = rules[n - 1];
+      tail = last instanceof CSSStyleRule ? last.cssText : `${last.constructor.name}${last.cssRules ? last.cssRules.length : ''}`;
+    }
+    return `${src.disabled}|${src.media.mediaText}|${n}|${tail}|${theme.key}`;
+  }
+
+  function build(e, src) {
+    e.unknown = null;
+    e.waiting = false;
+    e.override = null;
+    if (src.disabled) return;
+    const media = src.media.mediaText;
+    if (PRINT_ONLY.test(media)) return;
+    const ctx = { theme, baseURL: src.href || document.baseURI, varType, unknown: new Set(), waiting: false };
+    let text = '';
+    let rules = null;
+    try {
+      rules = src.cssRules;
+    } catch {
+      /* not readable from here */
+    }
+    if (rules) text = genRules(rules, ctx);
+    else if (src.href) text = genCopy(src.href, ctx);
+    if (text && media && media !== 'all') text = `@media ${media}{${text}}`;
+    if (ctx.unknown.size) e.unknown = ctx.unknown;
+    e.waiting = ctx.waiting;
+    e.override = text ? sheetFor(text) : null;
+  }
+
+  function syncScope(scope) {
+    const sources = [];
+    try {
+      for (const s of scope.styleSheets) sources.push(s);
+      for (const s of scope.adoptedStyleSheets) if (!scopes.isOurs(s)) sources.push(s);
+    } catch {
+      return;
+    }
+    let changed = false;
+    for (const src of sources) {
+      let e = entries.get(src);
+      if (!e) entries.set(src, (e = { sig: null, override: null, unknown: null, waiting: false }));
+      const sig = signature(src);
+      if (sig !== e.sig) {
+        e.sig = sig;
+        const before = e.override;
+        build(e, src);
+        if (e.override !== before) changed = true;
+      }
+    }
+    const prev = scopeSources.get(scope);
+    const sameList = prev && prev.length === sources.length && prev.every((s, i) => s === sources[i]);
+    scopeSources.set(scope, sources);
+    if (changed || !sameList) scopes.apply(scope);
+  }
+
+  // Variables we could not type yet: ask the root element what they resolve to, then redo
+  // the sheets that were waiting on an answer.
+  function settleUnknown() {
+    for (let round = 0; round < 3; round++) {
+      const names = new Set();
+      for (const e of entries.values()) if (e.unknown) for (const n of e.unknown) names.add(n);
+      if (!names.size) return;
+      let cs = null;
+      for (const n of names) {
+        if (varType(n) !== undefined || probed.has(n)) continue;
+        probed.add(n);
+        cs ||= document.documentElement && getComputedStyle(document.documentElement);
+        const v = cs ? cs.getPropertyValue(n).trim() : '';
+        if (v) noteDef(n, v);
+      }
+      let redo = false;
+      for (const e of entries.values()) {
+        if (!e.unknown) continue;
+        for (const n of e.unknown) {
+          if (varType(n) !== undefined) {
+            e.sig = null;
+            redo = true;
+            break;
+          }
+        }
+      }
+      if (!redo) return;
+      for (const s of scopes.all()) syncScope(s);
+    }
+  }
+
+  function prune() {
+    if (entries.size < 200) return;
+    const live = new Set();
+    for (const list of scopeSources.values()) for (const s of list) live.add(s);
+    for (const src of entries.keys()) if (!live.has(src)) entries.delete(src);
+  }
+
+  function run() {
+    queued = false;
+    if (!active) return;
+    const list = [...dirty];
+    dirty.clear();
+    for (const s of list) syncScope(s);
+    settleUnknown();
+    prune();
+    if (!pendingCopies) for (const cb of settleListeners.splice(0)) cb();
+  }
+
+  function schedule(scope) {
+    if (!active) return;
+    dirty.add(scope);
+    if (!queued) {
+      queued = true;
+      queueMicrotask(run);
+    }
+  }
+  const scheduleAll = () => scopes.all().forEach(schedule);
+
+  const provider = (scope) => {
+    if (!active) return null;
+    const out = [base];
+    const sources = scopeSources.get(scope);
+    if (sources) {
+      for (const src of sources) {
+        const e = entries.get(src);
+        if (e && e.override) out.push(e.override);
+      }
+    }
+    return out;
+  };
+
+  scopes.addProvider(provider);
+  scopes.onMutations((_records, scope) => schedule(scope));
+  const listening = new WeakSet();
+  scopes.onScope((scope) => {
+    schedule(scope);
+    if (listening.has(scope)) return;
+    listening.add(scope);
+    // stylesheet loads do not bubble, and never leave a shadow tree: listen in each scope
+    scope.addEventListener('load', (ev) => {
+      const t = ev.target;
+      if (t && (t.nodeName === 'LINK' || t.nodeName === 'STYLE')) schedule(scope);
+    }, true);
+  });
+
+  function start(nextTheme) {
+    theme = nextTheme;
+    if (active) return setTheme(nextTheme);
+    active = true;
+    base ||= scopes.createSheet(BASE_CSS);
+    for (const s of scopes.all()) dirty.add(s);
+    run();
+    timer = setInterval(scheduleAll, 1500);
+  }
+
+  function stop() {
+    if (!active) return;
+    active = false;
+    clearInterval(timer);
+    entries.clear();
+    scopeSources.clear();
+    textSheets.clear();
+    ruleCache = new Map();
+    dirty.clear();
+    scopes.applyAll();
+  }
+
+  function setTheme(nextTheme) {
+    theme = nextTheme;
+    if (!active) return;
+    ruleCache = new Map();
+    for (const e of entries.values()) e.sig = null;
+    for (const s of scopes.all()) dirty.add(s);
+    run();
+  }
+
+  D.engine = {
+    start,
+    stop,
+    setTheme,
+    isActive: () => active,
+    busy: () => pendingCopies > 0,
+    whenSettled: (cb) => (active && (pendingCopies || queued) ? settleListeners.push(cb) : cb()),
+    varType,
+  };
+})();

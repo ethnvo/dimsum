@@ -1,0 +1,196 @@
+// Shared plumbing for the browser tests: a fixture server, a headless Chromium with the
+// extension loaded from the repo, and a few small helpers.
+import { chromium } from 'playwright';
+import http from 'node:http';
+import zlib from 'node:zlib';
+import os from 'node:os';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const FIXTURES = path.join(ROOT, 'test/fixtures');
+const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.pdf': 'application/pdf' };
+
+// Minimal RGBA PNG encoder so image fixtures are described in code, pixel by pixel.
+export function png(w, h, at) {
+  const raw = Buffer.alloc((w * 4 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const [r, g, b, a = 255] = at(x, y);
+      const o = y * (w * 4 + 1) + 1 + x * 4;
+      raw[o] = r; raw[o + 1] = g; raw[o + 2] = b; raw[o + 3] = a;
+    }
+  }
+  const table = [...Array(256)].map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (buf) => { let c = 0xffffffff; for (const b of buf) c = table[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const sum = Buffer.alloc(4); sum.writeUInt32BE(crc(body));
+    return Buffer.concat([len, body, sum]);
+  };
+  const head = Buffer.alloc(13); head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 6;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+const inBox = (x, y, x0, y0, x1, y1) => x >= x0 && x < x1 && y >= y0 && y < y1;
+const noise = (x, y) => ((x * 73856093) ^ (y * 19349663)) & 31;
+export const IMAGES = {
+  // a navy t-shirt-ish block on a pure white studio background
+  'product-white.png': () => png(120, 120, (x, y) => (inBox(x, y, 35, 25, 85, 100) ? [28, 52, 140] : [255, 255, 255])),
+  // a white object on a white background (only faint shading separates them)
+  'product-white-on-white.png': () => png(120, 120, (x, y) => (inBox(x, y, 35, 25, 85, 100) ? [236, 236, 238] : [255, 255, 255])),
+  // an ordinary mid/dark photo: noisy greens and browns edge to edge
+  'photo-dark.png': () => png(120, 90, (x, y) => [40 + noise(x, y), 70 + noise(y, x), 35 + (noise(x + 7, y) >> 1)]),
+  // a bright but colorful photo (sky): light, not white
+  'photo-sky.png': () => png(120, 90, (x, y) => [120 + (y >> 1) + (noise(x, y) >> 2), 170 + (y >> 2), 235]),
+  // black glyph on a transparent background
+  'logo-dark.png': () => png(96, 48, (x, y) => (inBox(x, y, 10, 14, 86, 34) ? [12, 12, 12, 255] : [0, 0, 0, 0])),
+  // white glyph on a transparent background
+  'logo-light.png': () => png(96, 48, (x, y) => (inBox(x, y, 10, 14, 86, 34) ? [250, 250, 250, 255] : [0, 0, 0, 0])),
+  // colorful glyph on a transparent background
+  'logo-color.png': () => png(96, 48, (x, y) => (inBox(x, y, 10, 14, 86, 34) ? [230, 60, 40, 255] : [0, 0, 0, 0])),
+  // a light paper texture, used as a tiled page background
+  'paper.png': () => png(32, 32, (x, y) => { const v = 238 + (noise(x, y) >> 2); return [v, v, v - 4]; }),
+};
+
+export async function serve() {
+  const cache = new Map();
+  const hits = [];
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://x');
+    const port = server.address().port;
+    hits.push(`${req.headers.host}${url.pathname}`);
+    const send = (status, type, body, extra = {}) => {
+      res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', ...extra });
+      res.end(body);
+    };
+    const cors = url.searchParams.has('cors') ? { 'access-control-allow-origin': '*' } : {};
+    if (url.pathname.startsWith('/gen/')) {
+      const name = url.pathname.slice(5);
+      if (!IMAGES[name]) return send(404, 'text/plain', 'no such image');
+      if (!cache.has(name)) cache.set(name, IMAGES[name]());
+      return send(200, 'image/png', cache.get(name), cors);
+    }
+    const file = path.join(FIXTURES, path.normalize(url.pathname));
+    if (!file.startsWith(FIXTURES) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) return send(404, 'text/plain', 'not found');
+    const ext = path.extname(file);
+    let body = fs.readFileSync(file);
+    if (ext === '.html' || ext === '.css' || ext === '.js') {
+      body = body.toString().replace(/\{\{(\w+)\}\}/g, (_, host) => `http://${host}.localhost:${port}`);
+    }
+    const headers = { ...cors };
+    if (url.searchParams.has('csp')) headers['content-security-policy'] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src *";
+    send(200, TYPES[ext] || 'application/octet-stream', body, headers);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  return {
+    // every name is its own origin: http://<name>.localhost:<port>
+    origin: (name) => `http://${name}.localhost:${port}`,
+    url: (name, file) => `http://${name}.localhost:${port}/${file}`,
+    hits,
+    close: () => new Promise((r) => server.close(r)),
+  };
+}
+
+export async function launch({ colorScheme = 'light', extension = true } = {}) {
+  const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dimsum-e2e-'));
+  const ctx = await chromium.launchPersistentContext(userDir, {
+    channel: 'chromium',
+    headless: true,
+    colorScheme,
+    viewport: { width: 1000, height: 700 },
+    args: extension ? [`--disable-extensions-except=${ROOT}`, `--load-extension=${ROOT}`] : [],
+  });
+  let sw = null;
+  let extId = null;
+  if (extension) {
+    sw = ctx.serviceWorkers()[0] || (await ctx.waitForEvent('serviceworker', { timeout: 15000 }));
+    extId = new URL(sw.url()).host;
+  }
+  return {
+    ctx,
+    sw,
+    extId,
+    worker: () => ctx.serviceWorkers()[0] || ctx.waitForEvent('serviceworker', { timeout: 15000 }),
+    async close() {
+      await ctx.close();
+      fs.rmSync(userDir, { recursive: true, force: true });
+    },
+  };
+}
+
+export async function waitFor(fn, { timeout = 5000, interval = 40, message = 'condition' } = {}) {
+  const start = Date.now();
+  let last;
+  for (;;) {
+    try {
+      last = await fn();
+      if (last) return last;
+    } catch (e) {
+      last = e;
+    }
+    if (Date.now() - start > timeout) throw new Error(`timed out waiting for ${message}; last value: ${last instanceof Error ? last.message : JSON.stringify(last)}`);
+    await new Promise((r) => setTimeout(r, interval));
+  }
+}
+
+// Computed style of the first element matching `selector` (piercing open shadow roots with " >>> ").
+export function style(page, selector, prop, pseudo = null) {
+  return page.evaluate(([sel, p, ps]) => {
+    let scope = document;
+    let el = null;
+    for (const part of sel.split(' >>> ')) {
+      el = scope.querySelector(part);
+      if (!el) return null;
+      scope = el.shadowRoot || el;
+    }
+    return getComputedStyle(el, ps).getPropertyValue(p);
+  }, [selector, prop, pseudo]);
+}
+
+export const untilStyle = (page, selector, prop, want, opts = {}) =>
+  waitFor(async () => {
+    const got = await style(page, selector, prop, opts.pseudo);
+    return (typeof want === 'function' ? want(got) : got === want) ? got || true : (await Promise.reject(new Error(`${selector} ${prop} = ${got}`)));
+  }, { message: `${selector} { ${prop} } to be ${typeof want === 'function' ? 'acceptable' : want}`, ...opts });
+
+// "rgb(1, 2, 3)" / "rgba(1, 2, 3, 0.5)" -> [1, 2, 3, a]
+export function rgb(text) {
+  const m = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/.exec(text || '');
+  if (!m) throw new Error(`not an rgb color: ${text}`);
+  return [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]];
+}
+const lin = (v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+export const luminance = (text) => { const [r, g, b] = rgb(text); return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b); };
+
+// What the extension reports for the tab showing `urlPart`.
+export async function state(browser, urlPart) {
+  const sw = await browser.worker();
+  return sw.evaluate(async (part) => {
+    const tabs = await chrome.tabs.query({});
+    const tab = tabs.find((t) => (t.url || '').includes(part));
+    if (!tab) return null;
+    try {
+      return await chrome.tabs.sendMessage(tab.id, { type: 'dimsum:state' }, { frameId: 0 });
+    } catch (e) {
+      return { error: String(e) };
+    }
+  }, urlPart);
+}
+
+export async function setStorage(browser, items) {
+  const sw = await browser.worker();
+  await sw.evaluate((x) => chrome.storage.local.set(x), items);
+}
+export async function getStorage(browser, keys = null) {
+  const sw = await browser.worker();
+  return sw.evaluate((k) => chrome.storage.local.get(k), keys);
+}
+
+// The landmarks every test leans on (default theme; hand-derived in test/unit/color.test.js).
+export const SURFACE = 'rgb(23, 23, 23)';
+export const EDGE = 'rgb(42, 42, 42)';
+export const INK = 'rgb(232, 232, 232)';

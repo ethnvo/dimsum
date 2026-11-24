@@ -1,0 +1,245 @@
+// Boot and decisions for one frame: read the settings, work out whether this page needs us
+// at all, and switch the engine on or off as the answer changes.
+//
+//   mode 'off'  - disabled globally or for this site: do nothing
+//   mode 'on'   - the user said "always darken this site"
+//   mode 'auto' - darken only if the page is not already dark by itself; keep checking,
+//                 because sites switch themes without reloading
+(() => {
+  const D = globalThis.Dimsum;
+  if (D.booted) return;
+  D.booted = true;
+  const { color, scopes, engine, detect, settings: S } = D;
+
+  const isTop = window === window.top;
+  const host = location.host;
+  const topHost = (() => {
+    if (isTop) return host;
+    try {
+      const ao = location.ancestorOrigins;
+      if (ao && ao.length) return new URL(ao[ao.length - 1]).host;
+    } catch {
+      /* fall through */
+    }
+    return host;
+  })();
+  const SITE_KEY = S.siteKey(topHost);
+  const VERDICT_KEY = host ? S.verdictKey(host) : null;
+  const HINT_KEY = 'dimsum';
+
+  let settings = S.DEFAULTS;
+  let site = {};
+  let cached = null; // stored verdict for this host
+  let mode = 'off';
+  let theme = color.makeTheme();
+  let active = false;
+  let verdict = null;
+  let veil = null;
+  let veilTimer = 0;
+  let loaded = document.readyState === 'complete';
+  let flips = 0;
+  let judgeTimer = 0;
+  let lastReport = '';
+
+  // ---- veil: an instant dark backdrop while the real work catches up ---------------------
+
+  scopes.addProvider((scope) => (veil && scope === document ? [veil] : null));
+
+  function showVeil() {
+    if (veil) return;
+    const bg = color.format(color.transform('bg', [255, 255, 255, 1], theme));
+    const fg = color.format(color.transform('fg', [0, 0, 0, 1], theme));
+    veil = scopes.createSheet(`:root{color-scheme:dark !important}html,body{background-color:${bg} !important;color:${fg} !important}`);
+    if (!scopes.isRunning()) scopes.start();
+    else scopes.apply(document);
+    veilTimer = setTimeout(hideVeil, 3000);
+  }
+  function hideVeil() {
+    if (!veil) return;
+    clearTimeout(veilTimer);
+    veil = null;
+    scopes.apply(document);
+    idle();
+  }
+
+  // ---- on / off ------------------------------------------------------------------------------
+
+  function idle() {
+    if (!active && !veil && !(D.images && D.images.isActive()) && scopes.isRunning()) scopes.stop();
+  }
+
+  function activate() {
+    if (active) return engine.setTheme(theme);
+    active = true;
+    if (!scopes.isRunning()) scopes.start();
+    if (document.readyState === 'loading') showVeil();
+    engine.start(theme);
+    D.inline?.start(theme);
+    const done = () => engine.whenSettled(hideVeil);
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', done, { once: true });
+    else done();
+    D.images?.refresh();
+    report();
+  }
+
+  function deactivate() {
+    if (!active) return;
+    active = false;
+    engine.stop();
+    D.inline?.stop();
+    hideVeil();
+    D.images?.refresh();
+    idle();
+    report();
+  }
+
+  // ---- judging the page ----------------------------------------------------------------------
+
+  // Stylesheets still on their way would make any page look white for a moment.
+  function cssPending() {
+    if (loaded) return false;
+    for (const l of document.querySelectorAll('link[rel~="stylesheet" i]')) {
+      if (!l.sheet && !l.disabled && l.href && !l.media.match(/^\s*print\s*$/i)) return true;
+    }
+    return false;
+  }
+
+  function judge() {
+    if (mode !== 'auto' || !document.body || flips > 6) return;
+    if (cssPending()) return;
+    const seen = scopes.isRunning() ? scopes.withoutUs(detect.sample) : detect.sample();
+    if (verdict && verdict !== seen) flips++;
+    verdict = seen;
+    if (seen === 'light') activate();
+    else {
+      deactivate();
+      hideVeil();
+    }
+    remember();
+    report();
+  }
+
+  function judgeSoon(delay = 350) {
+    clearTimeout(judgeTimer);
+    judgeTimer = setTimeout(judge, delay);
+  }
+
+  function remember() {
+    if (!verdict || !loaded || !VERDICT_KEY || (cached && cached.v === verdict)) return;
+    cached = { v: verdict, t: Date.now() };
+    try {
+      chrome.storage.local.set({ [VERDICT_KEY]: cached }).catch(() => {});
+    } catch {
+      /* extension reloaded */
+    }
+    try {
+      localStorage.setItem(HINT_KEY, verdict === 'light' ? 'l' : 'd');
+    } catch {
+      /* storage blocked here */
+    }
+  }
+
+  // ---- settings -> mode ------------------------------------------------------------------------
+
+  function configure() {
+    theme = color.makeTheme({ surface: settings.surface, text: settings.text });
+    let next = 'auto';
+    if (!settings.enabled || site.mode === 'off') next = 'off';
+    else if (settings.followSystem && !matchMedia('(prefers-color-scheme: dark)').matches) next = 'off';
+    else if (site.mode === 'on') next = 'on';
+    mode = next;
+    if (mode === 'off') {
+      deactivate();
+      hideVeil();
+      verdict = null;
+    } else if (mode === 'on') {
+      activate();
+    } else if (verdict === 'light' || (!verdict && cached && cached.v === 'light')) {
+      activate(); // seen light before: start dark right away, the checks below still run
+      judge();
+    } else {
+      hideVeil();
+      judge();
+    }
+    D.images?.refresh();
+    report();
+  }
+
+  function report() {
+    if (!isTop) return;
+    const state = currentState();
+    const key = JSON.stringify(state);
+    if (key === lastReport) return;
+    lastReport = key;
+    D.bridge.status(state);
+  }
+  const currentState = () => ({ host: topHost, mode, active, verdict, engine: active ? 'dynamic' : null });
+
+  // ---- wiring ------------------------------------------------------------------------------------
+
+  // The quickest possible hint, before settings arrive: did this origin need us last time?
+  try {
+    if (localStorage.getItem(HINT_KEY) === 'l') showVeil();
+  } catch {
+    /* storage blocked here */
+  }
+
+  const keys = [S.SETTINGS_KEY, SITE_KEY];
+  if (VERDICT_KEY) keys.push(VERDICT_KEY);
+  chrome.storage.local.get(keys).then((got) => {
+    settings = S.merge(got[S.SETTINGS_KEY]);
+    site = got[SITE_KEY] || {};
+    cached = (VERDICT_KEY && got[VERDICT_KEY]) || null;
+    configure();
+  }).catch(() => {});
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local') return;
+    let touched = false;
+    if (changes[S.SETTINGS_KEY]) {
+      settings = S.merge(changes[S.SETTINGS_KEY].newValue);
+      touched = true;
+    }
+    if (changes[SITE_KEY]) {
+      site = changes[SITE_KEY].newValue || {};
+      touched = true;
+    }
+    if (touched) configure();
+  });
+
+  // Moments worth a look: the body appearing, stylesheets arriving, the page finishing, and
+  // anything that smells like a theme switch (attributes changing on <html> or <body>).
+  const early = new MutationObserver(() => {
+    if (!document.body) return;
+    early.disconnect();
+    themeWatch.observe(document.documentElement, { attributes: true });
+    themeWatch.observe(document.body, { attributes: true });
+    judge();
+  });
+  const themeWatch = new MutationObserver(() => judgeSoon());
+  if (document.body) {
+    themeWatch.observe(document.documentElement, { attributes: true });
+    themeWatch.observe(document.body, { attributes: true });
+  } else {
+    early.observe(document, { childList: true, subtree: true });
+  }
+  document.addEventListener('load', (ev) => {
+    if (ev.target && ev.target.nodeName === 'LINK') judge();
+  }, true);
+  document.addEventListener('DOMContentLoaded', () => judge(), { once: true });
+  const onLoad = () => {
+    loaded = true;
+    judge();
+    setTimeout(judge, 700);
+    setTimeout(judge, 2500);
+  };
+  if (loaded) onLoad();
+  else window.addEventListener('load', onLoad, { once: true });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => configure());
+
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (!msg || !isTop) return false;
+    if (msg.type === 'dimsum:state') sendResponse(currentState());
+    return false;
+  });
+})();

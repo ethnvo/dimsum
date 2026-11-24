@@ -1,0 +1,241 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import '../../src/shared/color.js';
+import '../../src/shared/cssvalue.js';
+
+const { color, cssvalue } = globalThis.Dimsum;
+const theme = color.makeTheme();
+
+// Default-theme landmarks, derived by hand in color.test.js:
+const SURFACE = 'rgb(23, 23, 23)'; // white as a background
+const EDGE = 'rgb(42, 42, 42)'; // white as a border / shadow
+const INK = 'rgb(232, 232, 232)'; // black as text
+
+const types = { '--surface': true, '--gap': false };
+const mk = (extra = {}) => ({ theme, baseURL: 'https://cdn.example.com/css/site.css', varType: (n) => types[n], unknown: new Set(), ...extra });
+const rw = (prop, value, c = mk()) => cssvalue.rewrite(prop, value, c);
+const browserExpr = (origin) => new RegExp('^oklch\\(from ' + origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' .+ h / alpha\\)$');
+
+test('converts a literal color to a literal color', () => {
+  assert.equal(rw('background-color', 'rgb(255, 255, 255)'), SURFACE);
+  assert.equal(rw('color', 'black'), INK);
+  assert.equal(rw('border-top-color', '#fff'), EDGE);
+  assert.equal(rw('outline-color', 'hsl(0 0% 100%)'), EDGE);
+});
+
+test('says "no change" for values that already fit a dark page', () => {
+  assert.equal(rw('background-color', 'rgb(13, 17, 23)'), null);
+  assert.equal(rw('color', 'rgb(255, 255, 255)'), null);
+});
+
+test('never touches keywords that carry no color of their own', () => {
+  for (const v of ['transparent', 'currentcolor', 'currentColor', 'inherit', 'initial', 'unset', 'revert', 'revert-layer', 'Canvas', 'canvastext', 'ButtonFace', 'LinkText', '-webkit-link']) {
+    assert.equal(rw('background-color', v), null, v);
+    assert.equal(rw('color', v), null, v);
+  }
+  assert.equal(rw('caret-color', 'auto'), null);
+});
+
+test('hands a variable to the browser, wrapped in the conversion', () => {
+  assert.match(rw('color', 'var(--text)'), browserExpr('var(--text)'));
+  assert.match(rw('background-color', 'var(--bg, #fff)'), browserExpr('var(--bg, #fff)'));
+});
+
+test('hands colors built out of variables to the browser whole', () => {
+  assert.match(rw('background-color', 'rgba(var(--rgb), 0.5)'), browserExpr('rgba(var(--rgb), 0.5)'));
+  assert.match(rw('color', 'hsl(var(--foreground))'), browserExpr('hsl(var(--foreground))'));
+});
+
+test('hands color functions it cannot compute itself to the browser', () => {
+  for (const v of ['color-mix(in srgb, red, white)', 'oklch(0.9 0.05 200)', 'light-dark(white, black)', 'color(display-p3 1 1 1)', 'rgb(from red r g b)']) {
+    assert.match(rw('background-color', v), browserExpr(v), v);
+  }
+});
+
+test('converts the color now but keeps a variable alpha (utility-class pattern)', () => {
+  assert.equal(rw('background-color', 'rgb(255 255 255 / var(--tw-bg-opacity))'), 'rgb(23 23 23 / var(--tw-bg-opacity))');
+  assert.equal(rw('background-color', 'rgba(255, 255, 255, var(--a))'), 'rgb(23 23 23 / var(--a))');
+  assert.equal(rw('color', 'rgb(0 0 0 / var(--tw-text-opacity, 1))'), 'rgb(232 232 232 / var(--tw-text-opacity, 1))');
+  assert.equal(rw('background-color', 'rgb(13 17 23 / var(--o))'), null);
+});
+
+test('converts gradient stops and keeps everything else in the gradient', () => {
+  assert.equal(
+    rw('background-image', 'linear-gradient(to right, rgb(255, 255, 255) 0%, rgb(0, 0, 0) 100%)'),
+    `linear-gradient(to right, ${SURFACE} 0%, rgb(0, 0, 0) 100%)`,
+  );
+  assert.equal(
+    rw('background-image', 'radial-gradient(circle at 10% 20%, white, rgba(255, 255, 255, 0) 70%)'),
+    `radial-gradient(circle at 10% 20%, ${SURFACE}, rgba(23, 23, 23, 0) 70%)`,
+  );
+});
+
+test('makes urls absolute when it has to re-emit them beside a converted gradient', () => {
+  assert.equal(
+    rw('background-image', 'linear-gradient(rgb(255, 255, 255), rgb(255, 255, 255)), url("img/z.png")'),
+    `linear-gradient(${SURFACE}, ${SURFACE}), url("https://cdn.example.com/css/img/z.png")`,
+  );
+  assert.equal(
+    rw('background-image', "url(/abs/a.png), linear-gradient(white, white)"),
+    `url("https://cdn.example.com/abs/a.png"), linear-gradient(${SURFACE}, ${SURFACE})`,
+  );
+});
+
+test('leaves image-only and already-dark backgrounds alone', () => {
+  assert.equal(rw('background-image', 'url("a.png")'), null);
+  assert.equal(rw('background-image', 'none'), null);
+  assert.equal(rw('background-image', 'linear-gradient(rgb(0, 0, 0), rgb(20, 20, 20))'), null);
+});
+
+test('folds light shadow rings down and keeps dark shadows', () => {
+  assert.equal(
+    rw('box-shadow', 'rgb(255, 255, 255) 0px 0px 0px 2px inset, rgba(0, 0, 0, 0.2) 0px 1px 3px 0px'),
+    `${EDGE} 0px 0px 0px 2px inset, rgba(0, 0, 0, 0.2) 0px 1px 3px 0px`,
+  );
+  assert.equal(rw('box-shadow', 'rgba(0, 0, 0, 0.2) 0px 1px 3px 0px'), null);
+  assert.equal(rw('text-shadow', '0 1px 0 #fff'), `0 1px 0 ${SURFACE}`);
+});
+
+test('inside a list, only variables known to be colors are wrapped', () => {
+  const c = mk();
+  const out = rw('box-shadow', '0 0 0 var(--gap) #fff, 0 0 0 4px var(--surface)', c);
+  assert.ok(out.startsWith(`0 0 0 var(--gap) ${EDGE}, 0 0 0 4px oklch(from var(--surface) `), out);
+  assert.equal(c.unknown.size, 0);
+});
+
+test('a variable of unknown type inside a list is left alone and reported back', () => {
+  const c = mk();
+  assert.equal(rw('box-shadow', '0 0 0 1px var(--mystery)', c), null);
+  assert.deepEqual([...c.unknown], ['--mystery']);
+});
+
+test('svg paint: colors convert, none and url() references do not', () => {
+  assert.equal(rw('fill', 'rgb(0, 0, 0)'), INK);
+  assert.equal(rw('stroke', '#000'), INK);
+  assert.equal(rw('fill', 'none'), null);
+  assert.equal(rw('fill', 'url("#grad")'), null);
+  assert.equal(rw('fill', 'context-fill'), null);
+  assert.match(rw('fill', 'var(--surface)'), browserExpr('var(--surface)'));
+  const c = mk();
+  assert.equal(rw('fill', 'var(--mystery)', c), null);
+  assert.ok(c.unknown.has('--mystery'));
+});
+
+test('scrollbar-color converts thumb and track', () => {
+  assert.equal(rw('scrollbar-color', 'rgb(0, 0, 0) rgb(255, 255, 255)'), `rgb(0, 0, 0) ${SURFACE}`);
+  assert.equal(rw('scrollbar-color', 'auto'), null);
+});
+
+test('a kind override lets gradient text be treated as text', () => {
+  assert.equal(
+    rw('background-image', 'linear-gradient(rgb(0, 0, 0), rgb(0, 0, 0))', mk({ kind: 'fg' })),
+    `linear-gradient(${INK}, ${INK})`,
+  );
+});
+
+test('ignores properties it does not manage', () => {
+  assert.equal(rw('width', '10px'), null);
+  assert.equal(rw('mask-image', 'linear-gradient(white, transparent)'), null);
+});
+
+const sh = (prop, value, c = mk()) => cssvalue.shorthand(prop, value, c);
+
+test('border shorthand: the color is pulled out into its own longhand', () => {
+  assert.deepEqual(sh('border', '1px solid #fff'), [{ prop: 'border-color', value: EDGE }]);
+  assert.deepEqual(sh('border-top', '1px solid white'), [{ prop: 'border-top-color', value: EDGE }]);
+  assert.deepEqual(sh('outline', 'rgb(255, 255, 255) solid 2px'), [{ prop: 'outline-color', value: EDGE }]);
+  assert.deepEqual(sh('border-inline-start', '1px solid #fff'), [{ prop: 'border-inline-start-color', value: EDGE }]);
+  assert.deepEqual(sh('border', '1px solid rgb(48, 54, 61)'), []);
+  assert.deepEqual(sh('border', 'none'), []);
+});
+
+test('border shorthand: a trailing variable after width/style is the color', () => {
+  const [d] = sh('border', '1px solid var(--line)');
+  assert.equal(d.prop, 'border-color');
+  assert.match(d.value, browserExpr('var(--line)'));
+});
+
+test('border shorthand: does not guess when the variable could be the width', () => {
+  const c = mk();
+  assert.deepEqual(sh('border', 'var(--border-width) solid', c), []);
+  assert.deepEqual(sh('border', 'var(--border)', c), []);
+  assert.ok(c.unknown.has('--border'));
+  const [d] = sh('border', 'var(--gap) solid var(--surface)');
+  assert.match(d.value, browserExpr('var(--surface)'));
+});
+
+test('border-color shorthand: every part is a color', () => {
+  const [d] = sh('border-color', 'var(--a) #fff');
+  assert.equal(d.prop, 'border-color');
+  assert.ok(d.value.startsWith('oklch(from var(--a) ') && d.value.endsWith(` ${EDGE}`), d.value);
+});
+
+test('background shorthand: color and gradient come out as longhands, images are not re-emitted', () => {
+  assert.deepEqual(sh('background', '#fff url(a.png) no-repeat'), [{ prop: 'background-color', value: SURFACE }]);
+  assert.deepEqual(sh('background', 'url(a.png) center / cover'), []);
+  assert.deepEqual(sh('background', 'linear-gradient(#fff, #fff)'), [{ prop: 'background-image', value: `linear-gradient(${SURFACE}, ${SURFACE})` }]);
+  assert.deepEqual(sh('background', 'url(a.png), linear-gradient(#fff, #fff) #fff'), [{ prop: 'background-color', value: SURFACE }]);
+});
+
+test('background shorthand: a lone variable is only wrapped once it is known to be a color', () => {
+  const [d] = sh('background', 'var(--surface)');
+  assert.equal(d.prop, 'background-color');
+  assert.match(d.value, browserExpr('var(--surface)'));
+  const c = mk();
+  assert.deepEqual(sh('background', 'var(--mystery)', c), []);
+  assert.ok(c.unknown.has('--mystery'));
+  assert.deepEqual(sh('background', 'var(--gap)'), []);
+});
+
+test('background shorthand: variables inside a gradient', () => {
+  const [d] = sh('background', 'linear-gradient(var(--surface), #fff)');
+  assert.equal(d.prop, 'background-image');
+  assert.ok(d.value.startsWith('linear-gradient(oklch(from var(--surface) ') && d.value.endsWith(`, ${SURFACE})`), d.value);
+});
+
+test('text-decoration shorthand', () => {
+  assert.deepEqual(sh('text-decoration', 'underline dotted black'), [{ prop: 'text-decoration-color', value: INK }]);
+  assert.deepEqual(sh('text-decoration', 'underline'), []);
+});
+
+test('splits a style attribute into declarations with their exact positions', () => {
+  assert.deepEqual(cssvalue.parseDeclarations('color: red; background:#FFF !important;  '), [
+    { prop: 'color', value: 'red', important: false, start: 0, end: 10 },
+    { prop: 'background', value: '#FFF', important: true, start: 11, end: 38 },
+  ]);
+});
+
+test('does not split on semicolons inside strings, urls or brackets', () => {
+  const d = cssvalue.parseDeclarations('background: url("a;b.png"); --x: {a;b}; color: red');
+  assert.deepEqual(d.map((x) => [x.prop, x.value]), [['background', 'url("a;b.png")'], ['--x', '{a;b}'], ['color', 'red']]);
+});
+
+test('skips junk in a style attribute', () => {
+  assert.deepEqual(cssvalue.parseDeclarations(';;  ; nonsense ; COLOR : Red'), [{ prop: 'color', value: 'Red', important: false, start: 16, end: 28 }]);
+  assert.deepEqual(cssvalue.parseDeclarations(''), []);
+});
+
+test('builds a selector that matches exactly one declaration of a style attribute', () => {
+  assert.equal(cssvalue.attrSelector('style', 'color: red', 0, 10), '[style="color: red"]');
+  assert.equal(cssvalue.attrSelector('style', 'color: red; background:#FFF', 0, 10), '[style^="color: red;"]');
+  assert.equal(cssvalue.attrSelector('style', 'color: red; background:#FFF', 11, 27), '[style$="; background:#FFF"]');
+  assert.equal(cssvalue.attrSelector('style', 'a:b; color: red; c:d', 4, 15), '[style*="; color: red;"]');
+  assert.equal(cssvalue.attrSelector('style', 'background: url("a\\b.png")', 0, 26), '[style="background: url(\\"a\\\\b.png\\")"]');
+});
+
+test('classifies what a custom property holds', () => {
+  for (const v of ['#fff', 'rgb(0 0 0 / 50%)', 'hsl(var(--h) 50% 50%)', 'red', 'color-mix(in srgb, var(--a), white)', 'transparent']) {
+    assert.equal(cssvalue.classify(v), 'color', v);
+  }
+  for (const v of ['12px', '0 0% 100%', '255, 255, 255', '1px solid red', 'linear-gradient(red, blue)', '', 'none', 'Inter, sans-serif']) {
+    assert.equal(cssvalue.classify(v), 'other', v);
+  }
+  assert.deepEqual(cssvalue.classify('var(--other)'), { alias: '--other' });
+  assert.deepEqual(cssvalue.classify('var(--other, #fff)'), { alias: '--other' });
+});
+
+test('knows which shorthand to look at when a longhand is waiting on a variable', () => {
+  assert.deepEqual(cssvalue.shorthandsFor('background-color'), ['background']);
+  assert.deepEqual(cssvalue.shorthandsFor('border-top-color'), ['border-top', 'border-color', 'border']);
+  assert.deepEqual(cssvalue.shorthandsFor('width'), []);
+});

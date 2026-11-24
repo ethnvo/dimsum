@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Light page</title>
+<link rel="stylesheet" href="/light.css">
+<style>
+  .card { background: #fff; border: 1px solid #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .2); padding: 12px; }
+  .btn { background: #1a73e8; color: #fff; border: 0; }
+  .muted { color: #666; }
+  a { color: #0645ad; }
+  .grad { background: linear-gradient(#fff, #fff); height: 20px; }
+  @media (min-width: 1px) { .mq { background-color: #fff; } }
+  @supports (display: grid) { @media (min-width: 1px) { .deep { background-color: #fff; } } }
+  .imp { background: #fff !important; }
+  .imp.low { background: #1e1e1e; }
+  .nest { color: #000; & .inner { color: #000; background: #fff; } }
+  @layer base { .layered { background: #fff; } }
+  @layer base { .layered.loser { background: #1e1e1e; } }
+  .unlayered-wins { background: #1e1e1e; }
+  .hover:hover { background: #fff; }
+  .sel::selection { background: #fff; color: #000; }
+  .before::before { content: "x"; color: #000; background: #fff; }
+  @keyframes pulse { from { background-color: #fff; } to { background-color: #fff; } }
+  .anim { animation: pulse 1000s infinite; }
+  @media print { .printonly { background: #fff; } }
+  .scheme { color-scheme: light; }
+</style>
+</head>
+<body>
+<h1>Title</h1>
+<p class="muted">muted text</p>
+<a href="#x">a link</a>
+<div class="card">card <button class="btn">Go</button></div>
+<div class="grad"></div>
+<div class="mq">mq</div>
+<div class="deep">deep</div>
+<div class="imp low">important</div>
+<div class="nest">outer <span class="inner">inner</span></div>
+<div class="layered">layered</div>
+<div class="layered loser">layered loser</div>
+<div class="layered unlayered-wins">unlayered</div>
+<div class="hover">hover</div>
+<p class="sel">selection</p>
+<p class="before">before</p>
+<div class="anim">anim</div>
+<input class="scheme" value="field">
+</body>
+</html>
