@@ -413,28 +413,10 @@
   // (`--dimsum-sh-border: 1px solid var(--c)`), which survives.
 
   const SHORTHAND_DECL = /([{;]\s*)(background|border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-color)?|outline|column-rule|text-decoration|-webkit-text-stroke)(\s*:\s*)([^;{}"']*\bvar\([^;{}"']*)/gi;
-  const IMPORT_STMT = /@import\s+(?:url\(\s*)?(["']?)([^"')\s;]+)\1\s*\)?([^;]*);/gi;
-
   function parseCopy(text, baseURL) {
-    const imports = [];
-    const body = text
-      .replace(IMPORT_STMT, (_, _q, url, tail) => {
-        // @import url(x) layer(name) supports(cond) media-query;
-        let cond = tail.trim();
-        let layer = null;
-        let supports = '';
-        cond = cond.replace(/\bsupports\(((?:[^()]|\([^()]*\))*)\)/i, (_m, inner) => ((supports = inner), ''));
-        cond = cond.replace(/\blayer\b(?:\(\s*([^)]*?)\s*\))?/i, (_m, name) => ((layer = name || ''), ''));
-        try {
-          imports.push({ href: new URL(url, baseURL).href, media: cond.trim(), layer, supports });
-        } catch {
-          /* bad url */
-        }
-        return '';
-      })
-      .replace(SHORTHAND_DECL, (_, pre, prop, colon, value) => `${pre}${TWIN}${prop.toLowerCase()}:${value};${prop}${colon}${value}`);
+    const { body, imports } = cssvalue.takeImports(text, baseURL);
     const sheet = new CSSStyleSheet({ baseURL });
-    sheet.replaceSync(body);
+    sheet.replaceSync(body.replace(SHORTHAND_DECL, (_, pre, prop, colon, value) => `${pre}${TWIN}${prop.toLowerCase()}:${value};${prop}${colon}${value}`));
     return { sheet, imports };
   }
 

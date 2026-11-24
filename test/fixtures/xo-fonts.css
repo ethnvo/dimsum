@@ -1,0 +1,4 @@
+@import url("xo-import.css?family=Hepta+Slab:wght@1..900&family=Montserrat:ital,wght@0,100..900;1,100..900&display=swap");
+@import 'xo-import2.css?a=1;b=2' screen;
+body { background: #fff; color: #000; margin: 0; }
+.xo { background: #fff; color: #000; }

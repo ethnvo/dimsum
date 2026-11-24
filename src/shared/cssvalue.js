@@ -809,8 +809,33 @@
     return parts.some(precious) ? 'compound' : 'single';
   }
 
+  // Takes the @import statements off a stylesheet's text (a stylesheet built from text cannot
+  // have any) and says what they were: { body, imports: [{ href, media, layer, supports }] }.
+  // The address may be quoted or not, inside url() or not - and may well have a semicolon in
+  // it (fonts.googleapis.com/css2?family=X:ital,wght@0,400;1,700), which is why it has to be
+  // read properly rather than up to the first semicolon.
+  const IMPORT_STMT = /@import\s+(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']*))\s*\)|"([^"]*)"|'([^']*)')([^;]*);/gi;
+  function takeImports(text, baseURL) {
+    const imports = [];
+    const body = text.replace(IMPORT_STMT, (_all, a, b, c, d, e, tail) => {
+      // @import url(x) layer(name) supports(cond) media-query;
+      let cond = tail.trim();
+      let layer = null;
+      let supports = '';
+      cond = cond.replace(/\bsupports\(((?:[^()]|\([^()]*\))*)\)/i, (_m, inner) => ((supports = inner), ''));
+      cond = cond.replace(/\blayer\b(?:\(\s*([^)]*?)\s*\))?/i, (_m, name) => ((layer = name || ''), ''));
+      try {
+        imports.push({ href: new URL(a ?? b ?? c ?? d ?? e, baseURL).href, media: cond.trim(), layer, supports });
+      } catch {
+        /* bad url */
+      }
+      return '';
+    });
+    return { body, imports };
+  }
+
   const shorthandsFor = (longhand) => SHORTHANDS_FOR[longhand] || [];
   const isShorthand = (prop) => prop === 'background' || prop === 'text-decoration' || prop === '-webkit-text-stroke' || prop in BORDER_LIKE || COLOR_LISTS.has(prop);
 
-  D.cssvalue = { PROPS, rewrite, shorthand, variants, verbatim, absolutizeUrls, parseDeclarations, attrSelector, classify, shapeOf, hasRelativeUrl, shorthandsFor, isShorthand, soleUrl, scan };
+  D.cssvalue = { PROPS, rewrite, shorthand, variants, verbatim, absolutizeUrls, parseDeclarations, attrSelector, classify, shapeOf, hasRelativeUrl, takeImports, shorthandsFor, isShorthand, soleUrl, scan };
 })();

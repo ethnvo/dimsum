@@ -630,3 +630,22 @@ test('a toggle holding something longer has its fallbacks converted too, though 
   const out = decl(cssvalue.variants('--ring', 'var(--lightningcss-light, 0 0 0 1px #ffffff) var(--lightningcss-dark, 0 0 0 1px #000000)', t.ctx));
   assert.equal(out['--dimsum-es-ring'], `var(--lightningcss-light, 0 0 0 1px ${EDGE}) var(--lightningcss-dark, 0 0 0 1px #000000)`);
 });
+
+// ---- @import statements at the top of a stylesheet's text -------------------------------------------
+
+test('@import statements are taken off the text, whatever their address looks like', () => {
+  const base = 'https://cdn.example.com/css/site.css';
+  const fonts = 'https://fonts.googleapis.com/css2?family=Hepta+Slab:wght@1..900&family=Montserrat:ital,wght@0,100..900;1,100..900&display=swap';
+  const r = cssvalue.takeImports(`@import url("${fonts}");.a{color:red}`, base);
+  assert.equal(r.body, '.a{color:red}');
+  assert.deepEqual(r.imports, [{ href: fonts, media: '', layer: null, supports: '' }]);
+  // every way of writing one
+  const all = cssvalue.takeImports(`@import url(a.css);@import url( 'b.css?x=1;y=2' ) screen and (min-width: 600px);@import "c.css" layer(base) supports(display: grid) print;@import 'd.css' layer;.b{}`, base);
+  assert.equal(all.body, '.b{}');
+  assert.deepEqual(all.imports, [
+    { href: 'https://cdn.example.com/css/a.css', media: '', layer: null, supports: '' },
+    { href: 'https://cdn.example.com/css/b.css?x=1;y=2', media: 'screen and (min-width: 600px)', layer: null, supports: '' },
+    { href: 'https://cdn.example.com/css/c.css', media: 'print', layer: 'base', supports: 'display: grid' },
+    { href: 'https://cdn.example.com/css/d.css', media: '', layer: '', supports: '' },
+  ]);
+});

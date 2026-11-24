@@ -9,7 +9,8 @@
   const { PROPS } = cssvalue;
 
   const QUICK = /color|background|border|outline|shadow|fill|stroke|decoration|column-rule|--/i;
-  const ATTRS = ['style', 'bgcolor', 'text', 'link', 'vlink', 'alink', 'color', 'fill', 'stroke'];
+  const ATTRS = ['style', 'bgcolor', 'background', 'text', 'link', 'vlink', 'alink', 'color', 'fill', 'stroke'];
+  const TAKES_BACKGROUND = new Set(['body', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th']);
   const SELECTOR = ATTRS.map((a) => `[${a}]`).join(',');
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const SVG_PAINT = new Set(['fill', 'stroke', 'stop-color', 'flood-color', 'color']);
@@ -120,12 +121,27 @@
 
   // These attributes rank below every stylesheet rule, so their replacements are written with
   // zero specificity (:where) - anything the page's CSS says still wins.
-  function legacyAttr(el, name, value) {
+  function legacyAttr(el, name, value, key) {
     const tag = el.localName;
     const sel = `[${name}="${quote(value)}"]`;
     if (name === 'bgcolor') {
       const c = convertLegacy('bg', value);
       if (c) add(`:where(${sel}){background-color:${c}}`);
+    } else if (name === 'background') {
+      // <body background="tile.gif">: a picture, usually a pale texture tiled across the page
+      if (!TAKES_BACKGROUND.has(tag)) return;
+      let url;
+      try {
+        url = new URL(value.trim(), document.baseURI).href;
+      } catch {
+        return;
+      }
+      const fix = D.bgimages.fixFor(url, null, () => {
+        if (!active) return;
+        seen.delete(key);
+        attr(el, name);
+      }, el);
+      if (fix) add(`:where(${tag}${sel}){background-image:${fix}}`);
     } else if (name === 'color') {
       if (tag !== 'font' && tag !== 'hr' && tag !== 'basefont') return;
       const c = convertLegacy('fg', value);
@@ -157,7 +173,7 @@
     if (name === 'style') styleAttr(value, key, inSvg, el);
     else if (name === 'fill' || name === 'stroke') {
       if (inSvg) svgAttr(name, value);
-    } else legacyAttr(el, name, value);
+    } else legacyAttr(el, name, value, key);
   }
 
   function element(el) {

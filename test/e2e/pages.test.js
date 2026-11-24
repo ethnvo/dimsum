@@ -1,6 +1,6 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { serve, launch, waitFor, style, colorOf, untilColor, pixelOf, luminance, state, getStorage, setStorage, SURFACE, EDGE, INK } from './harness.js';
+import { serve, launch, waitFor, style, untilStyle, colorOf, untilColor, pixel, pixelOf, luminance, state, getStorage, setStorage, SURFACE, EDGE, INK } from './harness.js';
 
 let server, browser, plain;
 before(async () => {
@@ -335,5 +335,24 @@ test('follow-system mode stays out of the way while the system is light', async 
   } finally {
     await setStorage(browser, { settings: {} });
   }
+  await page.close();
+});
+
+test('an @import whose address has a semicolon in it (Google Fonts) does not cost the rest of a cross-origin stylesheet', async () => {
+  const page = await open('xofonts', 'xo-fonts.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  await untilColor(page, '.xo', 'background-color', SURFACE);
+  await untilColor(page, '.imported', 'background-color', SURFACE);
+  await page.close();
+});
+
+test('a tiled background picture given in a background="" attribute is darkened along with everything else', async () => {
+  const page = await open('legacybg', 'legacy-bg.html');
+  await untilColor(page, '#words', 'color', INK);
+  for (const sel of ['body', '#cell']) await untilStyle(page, sel, 'background-image', (v) => /gradient/.test(v) && /paper\.png/.test(v), { message: `${sel}: its paper texture to get a dark wash` });
+  // what the reader sees behind the words is dark now
+  const box = await page.locator('#para').boundingBox();
+  const [r, g, b] = await pixel(page, box.x + box.width - 4, box.y + box.height - 2);
+  assert.ok(r < 70 && g < 70 && b < 70, `behind the text: ${[r, g, b]}`);
   await page.close();
 });

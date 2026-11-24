@@ -19,7 +19,7 @@
   let withoutUsDepth = 0;
 
   // style/legacy/svg attrs for inline colors, src/srcset for images, the rest for stylesheets
-  const WATCHED = ['style', 'bgcolor', 'text', 'link', 'vlink', 'alink', 'color', 'fill', 'stroke', 'src', 'srcset', 'disabled', 'media', 'href', 'rel'];
+  const WATCHED = ['style', 'bgcolor', 'background', 'text', 'link', 'vlink', 'alink', 'color', 'fill', 'stroke', 'src', 'srcset', 'disabled', 'media', 'href', 'rel'];
 
   function createSheet(cssText = '') {
     const sheet = new CSSStyleSheet({ media: 'screen', baseURL: document.baseURI });
