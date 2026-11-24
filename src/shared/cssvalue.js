@@ -637,6 +637,25 @@
     }
   }
 
+  // A variable that is a color in some places and one other thing (`none`, `initial`, a
+  // keyword) in others, standing where a list has its color (a shadow's). Where it is not a
+  // color the declaration says nothing either way, so it is converted as the color it is.
+  function looseColor(k, ctx) {
+    const name = varName(k);
+    if (!name || !ctx.varType || ctx.varType(name) !== false) return false;
+    const shape = shapeFor(k, ctx);
+    return isSingle(shape) && shape.color;
+  }
+
+  // A shadow with no blur and a spread wider than any box: the "full bleed" trick that carries
+  // a block's background out to the edges of the window (or, inset, lays a color over the
+  // box). That is a surface, not an edge.
+  const HUGE = /^(?:(?:[5-9]\d|\d{3,})(?:\.\d+)?(?:vw|vh|vmax|vmin|dvw|dvh|svw|svh|lvw|lvh|vi|vb)|(?:[2-9]\d{2}|\d{4,})(?:\.\d+)?px|(?:[2-9]\d|\d{3,})(?:\.\d+)?r?em)$/i;
+  function isFill(layer) {
+    const lengths = layer.filter((k) => k.t === 'num');
+    return lengths.length === 4 && parseFloat(lengths[2].s) === 0 && HUGE.test(lengths[3].s);
+  }
+
   // Converts every color in a token run. `all`: bare variables are colors by position.
   // `all`: every variable is a color. `stretch`: a variable that is not a plain color may be
   // holding a stretch of this value with colors inside (true inside gradients, and for values
@@ -668,6 +687,10 @@
             if (stretch && ctx.onLoose && varName(k)) ctx.onLoose(varName(k)); // (should it turn out to be more than a color)
             s = useVar(kind, k, ctx);
           } else if (stretch) s = seqVar(kind, k, ctx, depth, guard);
+          else if (looseColor(k, ctx)) {
+            if (ctx.onLoose) ctx.onLoose(varName(k));
+            s = useVar(kind, k, ctx);
+          }
         }
       }
       if (s !== k.s) changed = true;
@@ -699,6 +722,16 @@
       return out === k.s ? null : out;
     }
     if (info.mode === 'image') return imageValue(kind, tokens, ctx);
+    if (prop === 'box-shadow' && !ctx.kind) {
+      // each shadow by itself: most are edges, some are surfaces (see isFill)
+      let changed = false;
+      const layers = splitLayers(tokens).map((layer) => {
+        const res = walk(layer, isFill(layer) ? 'bg' : kind, ctx, false);
+        changed ||= res.changed;
+        return res.text;
+      });
+      return changed ? layers.join(',') : null;
+    }
     const res = walk(tokens, kind, ctx, info.mode === 'colors');
     return res.changed ? res.text : null;
   }

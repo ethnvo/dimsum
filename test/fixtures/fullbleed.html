@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Backgrounds carried to the window's edges by a shadow</title>
+<style>
+  :root { --bg: initial; }
+  body { background: #f4f4f4; color: #161616; margin: 0; }
+  main { max-width: 600px; margin: 40px auto; }
+  .theme-white { --bg: #ffffff; }
+  /* "full bleed": the block's background, repeated as a shadow wider than the window and clipped to the block's height */
+  .themed-block { background-color: var(--bg, #fff); box-shadow: 0 0 0 100vw var(--bg, #fff); clip-path: inset(0 -100vw); padding: 30px 0; }
+  .literal { background: #fff; box-shadow: 0 0 0 100vmax #fff; clip-path: inset(0 -100vmax); padding: 30px 0; margin-top: 30px; }
+  .ring { box-shadow: 0 0 0 2px #fff; margin-top: 30px; padding: 10px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="themed-block theme-white" id="block">A block whose white reaches the edges of the window by way of a shadow</div>
+  <div class="literal" id="literal">The same, spelled out</div>
+  <div class="ring" id="ring">An ordinary ring</div>
+</main>
+</body>
+</html>

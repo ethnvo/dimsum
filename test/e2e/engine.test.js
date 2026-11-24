@@ -423,3 +423,16 @@ test('...and when the override comes with a default, the default is what gets co
   assert.ok(b > r + 40 && b < 160, `still navy: ${await colorOf(own, '#footer-own', 'background-color')}`);
   await own.close();
 });
+
+test('a background carried to the edges of the window by a shadow goes dark with the block it belongs to', async () => {
+  const page = await open('fullbleed', 'fullbleed.html');
+  await untilColor(page, 'body', 'background-color', (c) => c && luminance(c) < 0.05);
+  for (const id of ['#block', '#literal']) {
+    await untilColor(page, id, 'background-color', SURFACE, { message: `${id}: the block itself` });
+    const shadow = await untilStyle(page, id, 'box-shadow', (v) => !/rgb\(255, 255, 255\)/.test(v), { message: `${id}: its shadow to be converted` });
+    assert.ok(shadow.startsWith(SURFACE), `${id}: the shadow is the very color of the block: ${shadow}`);
+  }
+  // an ordinary ring is still an edge
+  assert.ok((await style(page, '#ring', 'box-shadow')).startsWith(EDGE), await style(page, '#ring', 'box-shadow'));
+  await page.close();
+});

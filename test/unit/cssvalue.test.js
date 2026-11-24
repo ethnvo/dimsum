@@ -831,3 +831,36 @@ test('...and so is a bare string a variable inside image-set() falls back on', (
   // (a variable that names its own fallback is read through our copy first, as everywhere)
   assert.equal(rw('background-image', 'image-set(var(--never-seen, "img/b.png") 2x)', loose()), 'image-set(var(--dimsum-bi-never-seen, var(--never-seen, url("https://cdn.example.com/css/img/b.png"))) 2x)');
 });
+
+// ---- shadows that are really backgrounds ---------------------------------------------------------------
+// "Full bleed": box-shadow: 0 0 0 100vmax <background color> next to a clip-path, to carry a
+// block's background out to the edges of the window. Such a shadow is a surface, not an edge.
+
+test('a shadow with no blur and a huge spread is a surface: it gets the background treatment', () => {
+  assert.equal(rw('box-shadow', '0 0 0 100vmax #fff'), `0 0 0 100vmax ${SURFACE}`);
+  assert.equal(rw('box-shadow', '0 0 0 100vw #ffffff'), `0 0 0 100vw ${SURFACE}`);
+  assert.equal(rw('box-shadow', 'rgb(255, 255, 255) 0px 0px 0px 2000px'), `${SURFACE} 0px 0px 0px 2000px`);
+  assert.equal(rw('box-shadow', 'inset 0 0 0 9999px #fff'), `inset 0 0 0 9999px ${SURFACE}`);
+  // each shadow of a list is looked at by itself
+  assert.equal(rw('box-shadow', '0 0 0 100vmax #fff, 0 0 0 1px #fff'), `0 0 0 100vmax ${SURFACE}, 0 0 0 1px ${EDGE}`);
+});
+
+test('...while an ordinary ring, a blurred glow or a merely large shadow stays an edge', () => {
+  assert.equal(rw('box-shadow', '0 0 0 1px #fff'), `0 0 0 1px ${EDGE}`);
+  assert.equal(rw('box-shadow', '0 0 0 12px #fff'), `0 0 0 12px ${EDGE}`);
+  assert.equal(rw('box-shadow', '0 0 40px 100vmax #fff'), `0 0 40px 100vmax ${EDGE}`);
+});
+
+test('a variable in a shadow that is a color in some places and one other thing elsewhere is converted as the color it is', () => {
+  // (--background: a color here, `none` there - see `shapes`)
+  const noted = [];
+  const ring = rw('box-shadow', '0 0 0 3px var(--background)', loose({ onLoose: (n) => noted.push(n) }));
+  assert.match(ring, new RegExp('^0 0 0 3px ' + viaCopy('var(--background)').replace('[bfe]', 'e') + '$'));
+  assert.deepEqual(noted, ['--background'], 'noted, so the rule is written again should more be learned about it');
+  // ...and as a surface where the shadow is one
+  const bleed = rw('box-shadow', '0 0 0 100vw var(--background)', loose());
+  assert.match(bleed, new RegExp('^0 0 0 100vw ' + viaCopy('var(--background)').replace('[bfe]', 'b') + '$'));
+  // a variable holding a whole shadow, or more than one thing, is still left alone
+  assert.equal(rw('box-shadow', 'var(--everything)', loose()), null);
+  assert.equal(rw('box-shadow', '0 0 0 1px var(--everything)', loose()), null);
+});
