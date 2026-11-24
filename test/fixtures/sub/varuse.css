@@ -1,0 +1,8 @@
+/* Lives in a subdirectory on purpose: the relative urls in here are relative to /sub/. */
+:root {
+  --pic: url(pic.png);
+  --pic-quoted: url("img/pic.png");
+}
+.rel-image { background-image: var(--pic); }
+.rel-short { background: var(--pic-quoted); }
+.rel-border { border: 10px solid; border-image-source: var(--pic); border-image-slice: 1; }

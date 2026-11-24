@@ -1,5 +1,5 @@
 // Load a URL with the extension and evaluate a snippet in the page, for debugging real sites.
-//   node scripts/probe.js <url> '<js expression>' [--scheme=light|dark] [--wait=2500] [--plain]
+//   node scripts/probe.js <url> '<js expression>' [--scheme=light|dark] [--wait=2500] [--plain] [--builds[=name]] [--var=--name,...]
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -26,6 +26,20 @@ try {
   await page.waitForTimeout(Number(opt('wait', 2500)));
   const result = await page.evaluate(expr);
   console.log(typeof result === 'string' ? result : JSON.stringify(result, null, 1));
+  const sw = plain ? null : ctx.serviceWorkers()[0];
+  const ask = (msg) => sw.evaluate(async (m) => {
+    const [tab] = (await chrome.tabs.query({})).filter((t) => /^https?:/.test(t.url || ''));
+    return chrome.tabs.sendMessage(tab.id, m, { frameId: 0 });
+  }, msg);
+  // --var=--name[,--other]: what the engine takes those custom properties to hold
+  const vars = args.find((a) => a.startsWith('--var='));
+  if (vars && sw) for (const name of vars.slice(6).split(',')) console.log('var   ', JSON.stringify(await ask({ type: 'dimsum:var', name })));
+  // --builds[=filter]: what the engine built for each stylesheet (optionally only those whose name contains the filter)
+  const builds = args.find((a) => a.startsWith('--builds'));
+  if (builds && sw) {
+    const only = builds.split('=')[1];
+    for (const b of (await ask({ type: 'dimsum:builds' })) || []) if (!only || b.sheet.includes(only)) console.log(`build  ${b.sheet.padEnd(62)} ${String(b.ms).padStart(6)}ms  rules=${String(b.out).padStart(5)}  ${b.waiting ? 'WAITING ' : ''}${b.why}`);
+  }
 } finally {
   await ctx.close();
   fs.rmSync(userDir, { recursive: true, force: true });

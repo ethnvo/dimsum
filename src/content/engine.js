@@ -50,6 +50,9 @@
   const declared = new Set(); // custom properties some processed rule declares
   const blind = new Set(); // hrefs of stylesheets we can only know through a fetched copy
   const grew = new Set(); // already-declared properties that gained a kind of copy: their earlier output is stale
+  const looseNames = new Set(); // variables some shorthand was split around, trusting their shape (see cssvalue)
+  const aliasedBy = new Map(); // custom property -> the properties defined as var() of it
+  const onLoose = (name) => void looseNames.add(name);
   let copiesOff = false; // some stylesheet could not be seen at all: copies might be stale, use none
   const onFamily = (name) => {
     if (declared.has(name)) grew.add(name);
@@ -69,17 +72,44 @@
   // ---- what custom properties hold -------------------------------------------------------
 
   function noteDef(name, value) {
-    let cls = classMemo.get(value);
-    if (cls === undefined) {
-      cls = cssvalue.classify(value);
+    let info = classMemo.get(value);
+    if (info === undefined) {
+      info = { shape: cssvalue.shapeOf(value), relurl: value.includes('(') && cssvalue.hasRelativeUrl(value) };
       if (classMemo.size > 20000) classMemo.clear();
-      classMemo.set(value, cls);
+      classMemo.set(value, info);
     }
     let r = registry.get(name);
-    if (!r) registry.set(name, (r = { color: false, other: false, aliases: null }));
-    if (cls === 'color') r.color = true;
-    else if (cls === 'other') r.other = true;
-    else (r.aliases ||= new Set()).add(cls.alias);
+    if (!r) registry.set(name, (r = { color: false, other: false, image: false, compound: false, relurl: false, aliases: null }));
+    const shape = info.shape;
+    let worse = false; // learned something that makes splitting a shorthand around it unsafe
+    if (shape === 'color') r.color = true;
+    else if (typeof shape === 'object') {
+      if (!r.aliases || !r.aliases.has(shape.alias)) {
+        (r.aliases ||= new Set()).add(shape.alias);
+        let up = aliasedBy.get(shape.alias);
+        if (!up) aliasedBy.set(shape.alias, (up = new Set()));
+        up.add(name);
+        worse = true;
+      }
+    } else {
+      r.other = true;
+      if (shape === 'image') r.image = true;
+      else if (shape === 'compound' && !r.compound) worse = r.compound = true;
+    }
+    if (info.relurl && !r.relurl) worse = r.relurl = true;
+    if (worse && looseNames.size && reachesLoose(name, 0)) {
+      // rules already written on the strength of what this variable used to look like
+      looseNames.clear();
+      invalidateAll();
+      scheduleAll();
+    }
+  }
+  // Is `name`, or anything defined in terms of it, one of the variables a shorthand was split around?
+  function reachesLoose(name, depth) {
+    if (looseNames.has(name)) return true;
+    const up = depth < 6 && aliasedBy.get(name);
+    if (up) for (const n of up) if (reachesLoose(n, depth + 1)) return true;
+    return false;
   }
 
   // true: holds colors. false: holds something else (or both - not worth the risk). undefined: never seen.
@@ -97,6 +127,31 @@
       if (any) return !r.other;
     }
     return r.other ? false : undefined;
+  }
+
+  // The finer picture, over every definition seen (and everything those lead to):
+  //   color / image: some definition is one;  compound: some definition is several things at once;
+  //   relurl: some definition has a relative url() in it;  open: it leads to a variable never seen.
+  // undefined: never seen at all.
+  function varShape(name, depth = 0) {
+    const r = registry.get(name);
+    if (!r) return undefined;
+    const out = { color: r.color, image: r.image, compound: r.compound, relurl: r.relurl, open: false };
+    if (r.aliases) {
+      for (const a of r.aliases) {
+        const s = depth < 6 ? varShape(a, depth + 1) : undefined;
+        if (!s) {
+          out.open = true;
+          continue;
+        }
+        out.color ||= s.color;
+        out.image ||= s.image;
+        out.compound ||= s.compound;
+        out.relurl ||= s.relurl;
+        out.open ||= s.open;
+      }
+    }
+    return out;
   }
 
   // ---- generating override text -----------------------------------------------------------
@@ -164,6 +219,9 @@
         if (clip) c = Object.create(ctx, { kind: { value: 'fg' } });
       }
       let next = cssvalue.rewrite(name, value, c);
+      // (false: a value that must not be repeated in a stylesheet of ours - it would mean
+      // something else there. The one exception to "every declaration is mirrored" below.)
+      if (next === false) continue;
       if (next === null && name === 'background-image' && ctx.selector !== false && value.includes('url(')) {
         // a lone image: a light texture gets a dark wash, a dark icon a light copy (see bgimages.js)
         const url = cssvalue.soleUrl(value, ctx.baseURL);
@@ -475,7 +533,7 @@
     if (src.disabled) return;
     const media = src.media.mediaText;
     if (PRINT_ONLY.test(media)) return;
-    const ctx = { theme, baseURL: src.href || document.baseURI, varType, unknown: new Set(), waiting: new Set(), tally: { miss: 0, lossy: 0 }, selector: null, noCopies, families, onFamily, copies: !copiesOff, bag: { defs: new Set() },
+    const ctx = { theme, baseURL: src.href || document.baseURI, varType, varShape, onLoose, unknown: new Set(), waiting: new Set(), tally: { miss: 0, lossy: 0 }, selector: null, noCopies, families, onFamily, copies: !copiesOff, bag: { defs: new Set() },
       // a background image was still being looked at: redo this sheet once the answer is in
       onLate: () => {
         redo(e, 'image judged');
@@ -705,6 +763,8 @@
     busy: () => pendingCopies > 0,
     whenSettled: (cb) => (active && (pendingCopies || queued) ? settleListeners.push(cb) : cb()),
     varType,
+    varShape,
+    onLoose,
     noCopies,
     families,
     onFamily,

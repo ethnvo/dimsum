@@ -378,3 +378,108 @@ test('copies can be switched off altogether', () => {
   assert.match(rw('color', 'var(--text)', c), new RegExp('^' + DYN('var(--text)') + '$'));
   assert.match(rw('background-color', 'hsl(var(--background))', c), new RegExp('^' + DYN('hsl(var(--background))') + '$'));
 });
+
+// ---- variables that hold different kinds of things in different places -----------------------------
+// `shape` is what the engine knows about every definition of a variable it has seen:
+//   color / image: some definition is one; compound: some definition is several things at once;
+//   relurl: some definition has a relative url() in it; open: it leads to a variable never seen.
+
+const shapes = {
+  '--background': { color: true, image: false, compound: false, relurl: false, open: false }, // a color here, `none` there
+  '--gold': { color: false, image: true, compound: false, relurl: false, open: false }, // a gradient
+  '--photo': { color: false, image: true, compound: false, relurl: true, open: false }, // url(../img/a.png)
+  '--everything': { color: true, image: false, compound: true, relurl: false, open: false }, // url(x) no-repeat #fff
+  '--chained': { color: true, image: false, compound: false, relurl: false, open: true },
+};
+const loose = (extra = {}) => mk({ varType: (n) => (n in shapes ? false : types[n]), varShape: (n) => shapes[n], families: new Map(), ...extra });
+const decl = (list) => Object.fromEntries(list.map((d) => [d.prop, d.value]));
+
+test('background: var(--x), where --x is a color in some places and not in others, still gets its color converted', () => {
+  const out = decl(cssvalue.shorthand('background', 'var(--background)', loose()));
+  assert.match(out['background-color'], browserExpr('var(--background)'));
+  // ...and the image is passed through our converted copy of it, should it be holding one
+  assert.equal(out['background-image'], 'var(--dimsum-bi-background, var(--background))');
+});
+
+test('background: var(--x), where --x holds a gradient: the gradient is read from our converted copy', () => {
+  const out = decl(cssvalue.shorthand('background', 'var(--gold)', loose()));
+  assert.equal(out['background-image'], 'var(--dimsum-bi-gold, var(--gold))');
+  assert.match(out['background-color'], browserExpr('var(--gold)'), 'invalid as a color where it is a gradient: transparent, as the shorthand had it');
+});
+
+test('a variable that may hold a relative url() is never read from our stylesheet: it would point somewhere else there', () => {
+  const out = decl(cssvalue.shorthand('background', 'var(--photo)', loose()));
+  assert.equal('background-image' in out, false);
+  assert.match(out['background-color'], browserExpr('var(--photo)'));
+  assert.equal(rw('background-image', 'var(--photo)', loose()), false, 'the longhand is left to the page too');
+  assert.equal(rw('background-image', 'var(--never-seen)', loose()), false);
+  assert.equal(rw('border-image-source', 'var(--photo)', loose()), false);
+});
+
+test('background: var(--x) is left alone when --x holds several things at once, or leads somewhere unknown', () => {
+  assert.deepEqual(cssvalue.shorthand('background', 'var(--everything)', loose()), []);
+  assert.deepEqual(cssvalue.shorthand('background', 'var(--chained)', loose()), []);
+});
+
+test('background-image: var(--x) goes through our converted copy when --x is known to hold gradients', () => {
+  assert.equal(rw('background-image', 'var(--gold)', loose()), 'var(--dimsum-bi-gold, var(--gold))');
+  assert.equal(rw('background-image', 'var(--gold), linear-gradient(#fff, #fff)', loose()), `var(--dimsum-bi-gold, var(--gold)), linear-gradient(${SURFACE}, ${SURFACE})`);
+  // text painted with a gradient (background-clip: text) takes the text conversion
+  assert.equal(rw('background-image', 'var(--gold)', loose({ kind: 'fg' })), 'var(--dimsum-fi-gold, var(--gold))');
+});
+
+test('a gradient kept in a variable gets converted copies, one per use', () => {
+  const families = new Map();
+  const out = decl(cssvalue.variants('--gold', 'linear-gradient(#ffffff, #000000)', loose({ families })));
+  assert.equal(out['--dimsum-bi-gold'], `linear-gradient(${SURFACE}, #000000)`);
+  assert.equal(out['--dimsum-fi-gold'], `linear-gradient(#ffffff, ${INK})`);
+  assert.deepEqual([...families.get('--gold')], ['i']);
+  // several layers
+  const two = decl(cssvalue.variants('--stripes', 'linear-gradient(#fff, #fff), radial-gradient(#fff, #fff)', loose({ families: new Map() })));
+  assert.equal(two['--dimsum-bi-stripes'], `linear-gradient(${SURFACE}, ${SURFACE}), radial-gradient(${SURFACE}, ${SURFACE})`);
+});
+
+test('an image with a url() in it gets no copy: only where it is used is it known what the url is relative to', () => {
+  const families = new Map([['--pic', new Set(['i'])]]);
+  const out = decl(cssvalue.variants('--pic', 'url(../img/a.png)', loose({ families })));
+  assert.equal(out['--dimsum-bi-pic'], 'initial', 'and a copy inherited from elsewhere is switched off');
+  assert.deepEqual(cssvalue.variants('--pic2', 'url(../img/a.png)', loose({ families: new Map() })), []);
+});
+
+test('--a: var(--b) chains to the gradient copies of --b', () => {
+  const families = new Map([['--gold', new Set(['i'])]]);
+  const out = decl(cssvalue.variants('--badge', 'var(--gold)', loose({ families })));
+  assert.equal(out['--dimsum-bi-badge'], 'var(--dimsum-bi-gold)');
+  assert.equal(out['--dimsum-fi-badge'], 'var(--dimsum-fi-gold)');
+});
+
+test('border: 1px solid var(--x) picks --x as the color when it is one in some places', () => {
+  const out = decl(cssvalue.shorthand('border', '1px solid var(--background)', loose()));
+  assert.match(out['border-color'], browserExpr('var(--background)'));
+});
+
+test('what a value looks like: color, image, single, compound, alias', () => {
+  const s = cssvalue.shapeOf;
+  assert.equal(s('#fff'), 'color');
+  assert.equal(s('transparent'), 'color');
+  assert.equal(s('linear-gradient(#fff, #000)'), 'image');
+  assert.equal(s('url(a.png)'), 'image');
+  assert.equal(s('linear-gradient(#fff, #000), url(a.png)'), 'image');
+  assert.equal(s('none'), 'single');
+  assert.equal(s('4px'), 'single');
+  assert.equal(s('url(a.png) no-repeat #fff'), 'compound');
+  assert.equal(s('1px solid #ccc'), 'compound');
+  assert.equal(s('var(--img) center / cover'), 'compound');
+  // several things, but none that a split shorthand could lose: no color, no image
+  assert.equal(s('210 40% 98%'), 'single');
+  assert.equal(s('center / cover no-repeat'), 'single');
+  assert.equal(s('tokens.$colour-interactive-primary-bg-default'), 'single', 'leftover preprocessor text (ikea.com)');
+  assert.deepEqual(s('var(--b)'), { alias: '--b' });
+  assert.equal(cssvalue.hasRelativeUrl('url(../a.png)'), true);
+  assert.equal(cssvalue.hasRelativeUrl('linear-gradient(#fff, #000), url("img/a.png")'), true);
+  assert.equal(cssvalue.hasRelativeUrl('url(https://x.example/a.png)'), false);
+  assert.equal(cssvalue.hasRelativeUrl('url("data:image/png;base64,AAAA")'), false);
+  assert.equal(cssvalue.hasRelativeUrl('url(//cdn.example/a.png)'), false);
+  assert.equal(cssvalue.hasRelativeUrl('url(#gradient)'), false);
+  assert.equal(cssvalue.hasRelativeUrl('linear-gradient(#fff, #000)'), false);
+});

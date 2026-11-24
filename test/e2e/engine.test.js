@@ -1,6 +1,6 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { serve, launch, waitFor, style, untilStyle, rgb, luminance, state, getStorage, SURFACE, EDGE, INK } from './harness.js';
+import { serve, launch, waitFor, style, untilStyle, colorOf, untilColor, rgb, luminance, state, getStorage, SURFACE, EDGE, INK } from './harness.js';
 
 let server, browser, plain;
 before(async () => {
@@ -149,4 +149,70 @@ test('what it learned about a site is remembered for the next visit', async () =
   }, { timeout: 8000, message: 'both verdicts to be stored' });
   await dark.close();
   await light.close();
+});
+
+// ---- variables that hold different kinds of things in different places -----------------------------
+
+test('a variable that is a color here and something else there is still converted where it is a color', async () => {
+  const page = await open('varmix', 'varmix.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  await untilColor(page, '#pill', 'background-color', (c) => c && luminance(c) < 0.05, { message: 'the pill to go dark' });
+  assert.ok(luminance(await colorOf(page, '#pill', 'color')) > 0.5, 'with light text on it');
+  // where the same variable is `none` or a picture, nothing is lost
+  assert.equal(await colorOf(page, '#ghost', 'background-color'), 'rgba(0, 0, 0, 0)');
+  assert.match(await style(page, '#hero', 'background-image'), /^linear-gradient\(rgb\(16, 20, 24\)/);
+  await page.close();
+});
+
+test('a gradient kept in a variable is converted: no dark-turned-light text on a still-bright badge', async () => {
+  const page = await open('vargrad', 'varmix.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  for (const id of ['#badge', '#badge2']) {
+    await untilStyle(page, id, 'background-image', (v) => v && !v.includes('rgb(255, 229, 0)'), { message: `${id}: the gold gradient to be converted` });
+    const stops = [...(await style(page, id, 'background-image')).matchAll(/rgba?\([^)]*\)|oklch\([^)]*\)/g)].map((m) => m[0]);
+    assert.equal(stops.length, 2, `two stops in ${await style(page, id, 'background-image')}`);
+    const text = luminance(await colorOf(page, id, 'color'));
+    for (const stop of stops) {
+      const bg = luminance(await page.evaluate((c) => { const x = new OffscreenCanvas(1, 1).getContext('2d'); x.fillStyle = c; x.fillRect(0, 0, 1, 1); const d = x.getImageData(0, 0, 1, 1).data; return `rgb(${d[0]}, ${d[1]}, ${d[2]})`; }, stop));
+      assert.ok((Math.max(text, bg) + 0.05) / (Math.min(text, bg) + 0.05) >= 3, `${id}: text is readable on ${stop}`);
+    }
+  }
+  await untilStyle(page, '#sheet', 'background-image', (v) => v && !v.includes('rgb(255, 255, 255)'), { message: 'the paper gradient to be converted' });
+  await page.close();
+});
+
+test('a variable holding a whole background at once is left exactly as it was', async () => {
+  const page = await open('varwhole', 'varmix.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  await page.waitForTimeout(300);
+  assert.equal(await colorOf(page, '#whole', 'background-color'), 'rgb(250, 250, 250)');
+  assert.match(await style(page, '#whole', 'background-image'), /paper\.png/);
+  await page.close();
+});
+
+test('a border whose color sits in a variable that is `none` elsewhere is converted', async () => {
+  const page = await open('varline', 'varmix.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  await untilColor(page, '#framed', 'border-top-color', (c) => c && luminance(c) < 0.2);
+  await page.close();
+});
+
+test('a picture whose relative url sits in a variable still loads from next to its own stylesheet', async () => {
+  const page = await open('varurl', 'varmix.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  await page.waitForTimeout(400);
+  const base = server.url('varurl', 'sub/');
+  assert.equal(await style(page, '#rel-image', 'background-image'), `url("${base}pic.png")`);
+  assert.equal(await style(page, '#rel-short', 'background-image'), `url("${base}img/pic.png")`);
+  assert.equal(await style(page, '#rel-border', 'border-image-source'), `url("${base}pic.png")`);
+  await page.close();
+});
+
+test('when a variable later turns out to hold several things at once, what was built around it is taken back', async () => {
+  const page = await open('varlate', 'varmix.html');
+  await untilColor(page, '#late', 'background-color', (c) => c && luminance(c) < 0.05, { message: 'the pill to go dark at first' });
+  await page.evaluate(() => window.addLate());
+  await untilColor(page, '#late', 'background-color', 'rgb(250, 250, 250)', { message: 'its whole background to be back as the page has it' });
+  assert.match(await style(page, '#late', 'background-image'), /paper\.png/);
+  await page.close();
 });

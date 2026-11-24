@@ -548,6 +548,7 @@
     if (!msg || !isTop) return false;
     if (msg.type === 'dimsum:state') sendResponse(currentState());
     else if (msg.type === 'dimsum:builds') sendResponse(engine.builds()); // per-stylesheet timings, for debugging
+    else if (msg.type === 'dimsum:var') sendResponse({ name: msg.name, type: engine.varType(msg.name), shape: engine.varShape(msg.name) }); // what a custom property is taken to hold, for debugging
     else if (msg.type === 'dimsum:look') {
       // a fresh, complete look at the page as the site styled it, for debugging the detector
       const began = performance.now();

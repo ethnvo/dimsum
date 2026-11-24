@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Variables that hold different things in different places</title>
+<link rel="stylesheet" href="sub/varuse.css">
+<style>
+  body { background: #fff; color: #111; margin: 20px; }
+  div { margin: 8px 0; padding: 10px; }
+
+  /* --background: a color for pills, nothing for ghosts, a picture for heroes (as on ikea.com) */
+  .pill { --background: rgb(245, 245, 245); --foreground: rgb(17, 17, 17); }
+  .ghost { --background: none; }
+  .hero { --background: linear-gradient(#101418, #20262c); color: #fff; }
+  .pill, .ghost, .hero { background: var(--background); }
+  .pill { color: var(--foreground); }
+
+  /* a gradient kept in a variable (as on mozilla.org) */
+  :root { --gold: linear-gradient(rgb(255, 229, 0), rgb(255, 152, 14)); --paper: linear-gradient(#ffffff, #f2f2f2); }
+  .badge { background: var(--gold); color: #15141a; }
+  .sheet { background-image: var(--paper); }
+  .badge2 { --mine: var(--gold); background: var(--mine); color: #15141a; }
+
+  /* a variable holding a whole background: nothing we can split */
+  :root { --all: url(/gen/paper.png) repeat #fafafa; }
+  .whole { background: var(--all); }
+
+  /* the color of a border, in a variable that is `none` elsewhere */
+  .framed { --line: #dddddd; border: 2px solid var(--line); }
+  .unframed { --line: none; }
+</style>
+</head>
+<body>
+<div class="pill" id="pill">a pill</div>
+<div class="ghost" id="ghost">a ghost</div>
+<div class="hero" id="hero">a hero</div>
+<div class="badge" id="badge">New</div>
+<div class="badge2" id="badge2">New</div>
+<div class="sheet" id="sheet">paper</div>
+<div class="whole" id="whole">everything in one variable</div>
+<div class="framed" id="framed">framed</div>
+<div class="pill late" id="late">a pill that changes its mind later</div>
+<div class="rel-image" id="rel-image">a picture next to its stylesheet</div>
+<div class="rel-short" id="rel-short">another</div>
+<div class="rel-border" id="rel-border">a border picture</div>
+<script>
+  // a stylesheet arriving later, in which --background turns out to hold several things at once
+  window.addLate = () => {
+    const el = document.createElement('style');
+    el.textContent = '.late { --background: url(/gen/paper.png) repeat #fafafa; }';
+    document.head.append(el);
+  };
+</script>
+</body>
+</html>

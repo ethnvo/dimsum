@@ -144,6 +144,28 @@
   const isSubst = (k) => k.t === 'fn' && (SUBST_FNS.has(k.name) || k.name.startsWith('--'));
   const isColorLiteral = (k) => k.t === 'hash' || (k.t === 'ident' && k.s.toLowerCase() in color.NAMED) || (k.t === 'fn' && COLOR_FNS.has(k.name));
   const varName = (k) => (k.name === 'var' ? /^var\(\s*(--[^\s,)]+)/i.exec(k.s)?.[1] : undefined);
+  const isImage = (k) => k.t === 'fn' && (k.name === 'url' || IMAGE_FNS.has(k.name));
+
+  // A relative url() means different things in different stylesheets, and one held in a custom
+  // property is resolved where the property is *used*: read through var() from a stylesheet of
+  // ours it would point somewhere else than it does for the page. So values that may contain
+  // one are never copied and never read from our sheets.
+  const ABSOLUTE = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
+  function hasRelativeUrl(value) {
+    if (!/url\(|image-set\(/i.test(value)) return false;
+    for (const m of value.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']*))/gi)) {
+      const u = (m[1] ?? m[2] ?? m[3] ?? '').trim();
+      if (u && !ABSOLUTE.test(u)) return true;
+    }
+    if (/image-set\(/i.test(value)) {
+      // bare strings in image-set() are urls too
+      for (const m of value.matchAll(/(?:image-set\(|,)\s*(?:"([^"]*)"|'([^']*)')/gi)) {
+        const u = (m[1] ?? m[2]).trim();
+        if (u && !ABSOLUTE.test(u)) return true;
+      }
+    }
+    return false;
+  }
 
   // true / false / undefined (unknown). Unknown names are reported through ctx.unknown, and
   // every such look-up is counted in ctx.tally.miss: a result that depended on one is only
@@ -194,6 +216,23 @@
   }
 
   // `s` is one complete <color>. Returns its replacement, or `s` itself when nothing should change.
+  // What the engine knows about every definition of a variable it has seen (see engine.varShape).
+  const shapeFor = (k, ctx) => {
+    const name = varName(k);
+    return name && ctx.varShape ? ctx.varShape(name) : undefined;
+  };
+  // One thing at a time wherever it is defined, and every definition seen.
+  const isSingle = (shape) => !!shape && !shape.compound && !shape.open;
+  // A variable standing where an image goes, read through our converted copy of it. null when
+  // that cannot be done safely (see hasRelativeUrl).
+  function imageVar(kind, k, ctx) {
+    const name = varName(k);
+    const shape = shapeFor(k, ctx);
+    if (!name || !isSingle(shape) || shape.relurl || !hasCopy(name, ctx) || hasRelativeUrl(k.s)) return null;
+    if (ctx.onLoose) ctx.onLoose(name);
+    if (ctx.touched) ctx.touched.n++;
+    return `var(${copyName(kind, name, 'i')}, ${k.s})`;
+  }
   function convertColor(kind, s, ctx) {
     const key = `${ctx.theme.key}|${kind}|${ctx.copies === false ? 'x' : ctx.noCopies ? ctx.noCopies.size : 0}|${s}`;
     const hit = memo.get(key);
@@ -245,7 +284,7 @@
   // declaration of --x speaks for every kind of copy --x has anywhere (ctx.families remembers
   // which: 'p' plain, 'h' hsl components, 'r' rgb components) - a converted value where it
   // can, `initial` where it cannot, which sends uses back to the live conversion.
-  const WRAP = { p: '', h: 'h', r: 'r' };
+  const WRAP = { p: '', h: 'h', r: 'r', i: 'i' };
   function variants(name, value, ctx) {
     if (!SAFE_NAME.test(name) || name.startsWith('--dimsum-')) return [];
     const v = value.trim();
@@ -276,6 +315,10 @@
         if (theirs && SAFE_NAME.test(target)) {
           for (const f of theirs) {
             if (f === 'p') continue;
+            if (f === 'i') {
+              emit('i', (kind) => `var(${copyName(kind, target, 'i')})`);
+              continue;
+            }
             const fn = f === 'h' ? 'hsl' : 'rgb';
             emit(f, (kind) => `var(${copyName(kind, target, f)}, ${color.cssExpr(kind, `${fn}(var(${target}))`)})`);
           }
@@ -290,6 +333,18 @@
           if (m && m.slice(1).every((x) => Number(x) <= 255)) [family, rgba] = ['r', color.parse(`rgb(${v})`)];
         }
         if (rgba) emit(family, (kind) => color.format(color.transform(kind, rgba, ctx.theme)));
+        else if (v.includes('(') && shapeOf(v) === 'image' && !hasRelativeUrl(v)) {
+          // gradients: a converted copy per use (only if converting changes anything)
+          const tokens = scan(v);
+          const per = {};
+          let any = false;
+          for (const kind of KINDS) {
+            const res = walk(tokens, kind, ctx, false);
+            per[kind] = res.text;
+            any ||= res.changed;
+          }
+          if (any) emit('i', (kind) => per[kind]);
+        }
       }
     }
 
@@ -387,6 +442,24 @@
       const out = convertColor(kind, k.s, ctx);
       return out === k.s ? null : out;
     }
+    if (info.mode === 'image') {
+      // A variable at the top level stands for a whole image. It is read through our converted
+      // copy where that is safe; where it is not, the declaration must not be repeated in a
+      // stylesheet of ours at all (false): see hasRelativeUrl.
+      let swapped = false;
+      for (let i = 0; i < tokens.length; i++) {
+        const k = tokens[i];
+        if (!isSubst(k)) continue;
+        const name = varName(k);
+        if (name && ctx.varType && ctx.varType(name) === true) continue; // a color: no image either way
+        const s = imageVar(kind, k, ctx);
+        if (s === null) return false;
+        tokens[i] = { t: 'raw', s };
+        swapped = true;
+      }
+      const res = walk(tokens, kind, ctx, false);
+      return res.changed || swapped ? res.text : null;
+    }
     const res = walk(tokens, kind, ctx, info.mode === 'colors');
     return res.changed ? res.text : null;
   }
@@ -443,6 +516,12 @@
         if (!looked.has(k)) looked.set(k, substType(k, ctx) === true);
         return looked.get(k);
       };
+      // A variable that is a color in some places and an image, `none` or the like in others
+      // (--background is a popular name) - but only ever one thing at a time. Then the
+      // shorthand still splits cleanly: where the variable is not a color our color is invalid
+      // and falls back to transparent, which is what the shorthand made it; the same goes for
+      // the image the other way round.
+      const loose = (k) => !isColor(k) && isSingle(shapeFor(k, ctx));
       if (lit) {
         out.push({ prop: 'background-color', value: convertColor('bg', lit.s, ctx) });
       } else {
@@ -450,13 +529,28 @@
         const colors = subs.filter(isColor);
         if (colors.length) out.push({ prop: 'background-color', value: useVar('bg', colors[colors.length - 1], ctx) });
         else if (!subs.length) out.push({ prop: 'background-color', value: 'transparent' }); // none given: the initial value
+        else if (subs.length === 1 && loose(subs[0])) {
+          if (ctx.onLoose) ctx.onLoose(varName(subs[0]));
+          out.push({ prop: 'background-color', value: useVar('bg', subs[0], ctx) });
+        }
       }
       // the image of every layer, unless a variable of unknown content might be holding one
       const images = [];
       for (const layer of layers) {
         const items = solid(layer);
-        if (items.some((k) => isSubst(k) && !isColor(k))) return out;
-        const image = items.find((k) => k.t === 'fn' && (k.name === 'url' || IMAGE_FNS.has(k.name)));
+        const image = items.find(isImage);
+        const open = items.filter((k) => isSubst(k) && !isColor(k));
+        if (open.length) {
+          // one such variable, alone in its layer: it is the image if there is none spelled
+          // out, and something harmless (a position, a size) if there is
+          if (layers.length > 1 || open.length > 1 || !loose(open[0])) return out;
+          if (!image) {
+            const held = imageVar(ctx.kind || 'bg', open[0], ctx);
+            if (held === null) return out;
+            images.push(held);
+            continue;
+          }
+        }
         images.push(!image ? 'none' : image.name === 'url' ? absoluteUrl(image, ctx) : walk([image], ctx.kind || 'bg', ctx, false).text);
       }
       out.push({ prop: 'background-image', value: images.join(', ') });
@@ -475,7 +569,14 @@
     const typeOf = (k) => {
       const name = varName(k);
       if (name && NOT_A_COLOR_NAME.test(name)) return false;
-      return name && ctx.varType ? ctx.varType(name) : undefined;
+      const t = name && ctx.varType ? ctx.varType(name) : undefined;
+      if (t === false) {
+        // a color in some places, one other thing in others: where it is not a color the
+        // shorthand is invalid anyway
+        const shape = shapeFor(k, ctx);
+        if (isSingle(shape) && shape.color) return true;
+      }
+      return t;
     };
     if (subs.every((k) => typeOf(k) === false)) {
       // no color anywhere (none given, or only variables known to hold something else)
@@ -561,8 +662,25 @@
     return low === 'transparent' || low === 'currentcolor' ? 'color' : 'other';
   }
 
+  // The same question in more detail, for variables used where a color is only one of the
+  // things that could stand there (background: var(--x)):
+  //   'color' | 'image' (one image, or one per layer) | 'compound' (several things at once, a
+  //   color or an image among them: a whole background, a whole border) | { alias }
+  //   | 'single' (anything else: none, 4px, a position - nothing a split shorthand could lose)
+  function shapeOf(value) {
+    const cls = classify(value);
+    if (cls !== 'other') return cls;
+    const tokens = scan(value.trim());
+    const parts = solid(tokens);
+    if (parts.length <= 1) return parts.length && isImage(parts[0]) ? 'image' : 'single';
+    const layers = splitLayers(tokens).map(solid);
+    if (layers.length > 1 && layers.every((l) => l.length === 1 && (isImage(l[0]) || l[0].s.toLowerCase() === 'none'))) return 'image';
+    const precious = (k) => isColorLiteral(k) || isImage(k) || isSubst(k) || (k.t === 'ident' && /^(?:transparent|currentcolor)$/i.test(k.s));
+    return parts.some(precious) ? 'compound' : 'single';
+  }
+
   const shorthandsFor = (longhand) => SHORTHANDS_FOR[longhand] || [];
   const isShorthand = (prop) => prop === 'background' || prop === 'text-decoration' || prop === '-webkit-text-stroke' || prop in BORDER_LIKE || COLOR_LISTS.has(prop);
 
-  D.cssvalue = { PROPS, rewrite, shorthand, variants, verbatim, absolutizeUrls, parseDeclarations, attrSelector, classify, shorthandsFor, isShorthand, soleUrl, scan };
+  D.cssvalue = { PROPS, rewrite, shorthand, variants, verbatim, absolutizeUrls, parseDeclarations, attrSelector, classify, shapeOf, hasRelativeUrl, shorthandsFor, isShorthand, soleUrl, scan };
 })();
