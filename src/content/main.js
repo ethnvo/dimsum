@@ -309,11 +309,15 @@
     judgeTimer = setTimeout(() => judge(force), delay);
   }
 
-  // A load milestone: worth a look whatever the cost, but not two in the same breath.
-  function milestone() {
+  // A load milestone: worth a look whatever the cost - once. With our sheets on, the page is
+  // looked at when it has been parsed; when it has finished loading (`final`) only if it
+  // changed in between, which judge() works out for itself.
+  function milestone(final) {
     stirred = performance.now();
+    const costly = active || veil;
+    if (costly && final && verdict && lastLook > -1e8) return judge();
     const since = stirred - lastLook;
-    if ((active || veil) && since < 500) judgeSoon(520 - since, true);
+    if (costly && since < 500) judgeSoon(520 - since, true);
     else judge(true);
   }
 
@@ -381,7 +385,9 @@
       judge(true);
     } else if (verdict === 'light' || (!verdict && cached && cached.v === 'light')) {
       activate(); // seen light before: start dark right away, the checks below still run
-      judge(true);
+      // (while the page is still arriving, the first look worth its price is the one at
+      // DOMContentLoaded - see milestone)
+      if (document.readyState !== 'loading') judge(true);
     } else {
       hideVeil();
       judge(true);
@@ -476,7 +482,7 @@
     if (!document.body) return;
     early.disconnect();
     watchTheme();
-    judge(true);
+    if (!(active || veil)) judge(true); // (free while nothing of ours is on the page; otherwise wait for the parsed page)
   });
   if (document.body) watchTheme();
   else early.observe(document, { childList: true, subtree: true });
@@ -489,12 +495,13 @@
     if (ev.target && ev.target.nodeName === 'LINK') liftVeil();
   }, true);
   document.addEventListener('DOMContentLoaded', () => {
-    milestone();
+    milestone(false);
     liftVeil();
   }, { once: true });
   const onLoad = () => {
     loaded = true;
-    milestone();
+    milestone(true);
+    remember(); // (what was seen while loading counts from here on, look or no look)
     liftVeil();
     setTimeout(() => judge(!verdict), 2000); // apps that paint after load
   };
