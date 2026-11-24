@@ -66,6 +66,19 @@
     }
     // a drawing with nothing behind it and black lettering on it: light paper, as it was drawn for
     if (verdict.kind === 'paper') return `${sel}{background-color:${PAPER} !important}`;
+    // a logo: its dark, colorless ink in the color of text, its colors as they are
+    if (verdict.kind === 'lift') {
+      if (!levels.has('lift')) {
+        const def = `:root{--dimsum-lift:${imagestats.liftFilter(D.color.fromOklch(textLightness, 0, 0))}}`;
+        levels.set('lift', def);
+        try {
+          sheet.insertRule(def, sheet.cssRules.length);
+        } catch {
+          /* the sheet is rebuilt from `levels` sooner or later */
+        }
+      }
+      return `${sel}{filter:var(--dimsum-lift) !important}`;
+    }
     return `${sel}{filter:invert(0.92) hue-rotate(180deg) !important}`;
   }
 
@@ -118,7 +131,11 @@
     // A site that is dark by its own design has chosen to show its cut-outs on dark: only
     // what a dark page makes unreadable (a diagram's lettering) is ours to mend there.
     if (verdict.kind === 'paper' && verdict.why === 'dark' && !D.engine.isActive()) return;
-    if ((verdict.kind === 'glyph' || verdict.kind === 'paper') && !(detect.backdropOf(img, D.engine.isActive()) < 0.45)) return;
+    if ((verdict.kind === 'glyph' || verdict.kind === 'paper' || verdict.kind === 'lift') && !(detect.backdropOf(img, D.engine.isActive()) < 0.45)) return;
+    // A logo's dark lettering is lifted with a filter that only an svg can describe: where the
+    // page does not allow that, the logo stays as it is (flipping it would change its colors).
+    // And only logos: at the size of a picture, black ink is hair and jackets as often as letters.
+    if (verdict.kind === 'lift' && (!svgOk || img.height > 140 || img.width > 520)) return;
     // Text laid over a picture decides how far the picture may go:
     //  - dark text (on a site we are not converting) needs its picture light: hands off;
     //  - text that was light to begin with was placed there by the site to be read as it is;

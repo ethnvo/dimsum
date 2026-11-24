@@ -47,6 +47,12 @@ export const IMAGES = {
   'photo-sky.png': () => png(120, 90, (x, y) => [120 + (y >> 1) + (noise(x, y) >> 2), 170 + (y >> 2), 235]),
   // black glyph on a transparent background
   'logo-dark.png': () => png(96, 48, (x, y) => (inBox(x, y, 10, 14, 86, 34) ? [12, 12, 12, 255] : [0, 0, 0, 0])),
+  // a logo: a teal mark next to black lettering (thin strokes), nothing behind them
+  'logo-wordmark.png': () => png(192, 72, (x, y) => {
+    if (inBox(x, y, 8, 16, 48, 56)) return [22, 163, 148, 255];
+    if (inBox(x, y, 64, 20, 180, 52) && (x - 64) % 12 < 5) return [14, 14, 18, 255];
+    return [0, 0, 0, 0];
+  }),
   // white glyph on a transparent background
   'logo-light.png': () => png(96, 48, (x, y) => (inBox(x, y, 10, 14, 86, 34) ? [250, 250, 250, 255] : [0, 0, 0, 0])),
   // colorful glyph on a transparent background

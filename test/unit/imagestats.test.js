@@ -265,3 +265,47 @@ test('paper says why: lettering on a drawing, or a thing that is dark nearly all
   assert.equal(mouse.kind, 'paper');
   assert.equal(mouse.why, 'dark');
 });
+
+// ---- logos: a mark in color next to lettering in black, nothing behind them ----------------------------
+
+const wordmark = (x, y) => {
+  if (box(x, y, 4, 8, 24, 28)) return [22, 163, 148, 255]; // the mark, teal
+  // the lettering: thin black strokes, as letters are at this size
+  if (box(x, y, 32, 10, 90, 26) && (x - 32) % 5 < 2) return [14, 14, 18, 255];
+  return [0, 0, 0, 0];
+};
+
+test('a logo made of a colored mark and black lettering has its lettering lifted, not the whole picture flipped', () => {
+  const r = judge(96, 36, wordmark);
+  assert.equal(r.kind, 'lift');
+});
+
+test('...but a diagram with pale boxes keeps its paper, a plain dark glyph is still flipped, and photos are left alone', () => {
+  assert.equal(judge(64, 48, diagram).kind, 'paper');
+  assert.equal(judge(96, 48, (x, y) => (box(x, y, 10, 14, 86, 34) ? [12, 12, 12, 255] : [0, 0, 0, 0])).kind, 'glyph');
+  // a logo all in color: nothing dark to lift
+  assert.equal(judge(96, 48, (x, y) => (box(x, y, 10, 14, 86, 34) ? [230, 60, 40, 255] : [0, 0, 0, 0])).kind, 'none');
+  // a person cut out of a photo: black hair and a jacket are not lettering
+  const person = judge(64, 48, (x, y) => {
+    if (!box(x, y, 22, 2, 42, 46)) return [0, 0, 0, 0];
+    if (y < 10) return [22 + (noise(x, y) >> 2), 20, 18]; // hair
+    if (y < 18) return [224, 172 + (noise(x, y) >> 2), 140]; // face
+    return [200 + (noise(y, x) >> 1), 40 + (noise(x, y) >> 1), 50 + (noise(x + 3, y) >> 1)]; // jersey
+  });
+  assert.equal(person.kind, 'none');
+});
+
+test('the filter that lifts dark, colorless ink is a self-contained svg filter', () => {
+  const f = imagestats.liftFilter([232, 232, 232]);
+  assert.match(f, /^url\("data:image\/svg\+xml,/);
+  assert.match(decodeURIComponent(f), /<feMerge>/);
+});
+
+test('black that is a color of the design, not lettering, is left alone: a round flag, a black badge with a mark on it', () => {
+  // black, red, gold in a circle (the corners are empty)
+  const flag = judge(48, 48, (x, y) => (Math.hypot(x - 24, y - 24) > 23 ? [0, 0, 0, 0] : y < 16 ? [10, 10, 10, 255] : y < 32 ? [221, 0, 0, 255] : [255, 206, 0, 255]));
+  assert.notEqual(flag.kind, 'lift');
+  // a black rounded badge with a colored mark inside
+  const badge = judge(96, 48, (x, y) => (!box(x, y, 6, 6, 90, 42) ? [0, 0, 0, 0] : box(x, y, 16, 16, 40, 32) ? [235, 80, 20, 255] : [8, 8, 8, 255]));
+  assert.notEqual(badge.kind, 'lift');
+});

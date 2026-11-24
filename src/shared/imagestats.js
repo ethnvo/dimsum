@@ -13,14 +13,35 @@
 
   const SIDE = 64; // thumbnails are at most SIDE px on their longer side
 
+  // A filter that paints dark, colorless ink in the color `rgb` and leaves everything else as
+  // it is (as a data: url, like dimFilter). How: one layer whose opacity is "how colorless"
+  // (1 minus three times the differences between the channels), one whose opacity is "how
+  // dark" (1 minus the sum of the channels); their product, steepened and cut to the shape of
+  // the picture, laid over the picture.
+  function liftFilter(rgb) {
+    const [r, g, b] = rgb.map((v) => Math.round((v / 255) * 100) / 100);
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg"><filter id="f" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">' +
+      '<feColorMatrix in="SourceGraphic" type="matrix" values="1 -1 0 0 0  0 1 -1 0 0  -1 0 1 0 0  0 0 0 1 0" result="d"/>' +
+      '<feColorMatrix in="d" type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  -3 -3 -3 1 0" result="gray"/>' +
+      `<feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 ${r}  0 0 0 0 ${g}  0 0 0 0 ${b}  -1.1 -1.1 -1.1 1 0" result="dark"/>` +
+      '<feComposite in="gray" in2="dark" operator="arithmetic" k1="1" k2="0" k3="0" k4="0" result="both"/>' +
+      '<feComponentTransfer in="both" result="mask"><feFuncA type="linear" slope="5" intercept="0"/></feComponentTransfer>' +
+      '<feComposite in="mask" in2="SourceGraphic" operator="in" result="ink"/>' +
+      '<feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="ink"/></feMerge>' +
+      '</filter></svg>';
+    return `url("data:image/svg+xml,${encodeURIComponent(svg)}#f")`;
+  }
+
   function measure(data, w, h) {
     const total = w * h;
     // Visible pixels count by how opaque they are: at thumbnail size thin strokes are all
     // anti-aliasing, and would vanish if only fully opaque pixels counted.
-    let ink = 0, transparent = 0, light = 0, pale = 0, dark = 0, black = 0, soft = 0, sumL = 0, sumC = 0;
+    let ink = 0, transparent = 0, light = 0, pale = 0, dark = 0, black = 0, vivid = 0, soft = 0, sumL = 0, sumC = 0;
     let edge = 0, edgeLight = 0;
     const bins = new Map(); // how much ink there is of each (coarsely rounded) color
     let solidN = 0, solidL = 0, solidL2 = 0;
+    const blackAt = new Uint8Array(total); // where the black ink is, to tell strokes from areas
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const i = (y * w + x) * 4;
@@ -37,7 +58,11 @@
         sumL += L * k;
         sumC += C * k;
         if (L > 0.86 && C < 0.055) pale += k; // white, and the pastels next to it
-        if (L < 0.45 && C < 0.06) black += k; // black and dark gray: lettering, lines
+        if (L < 0.45 && C < 0.06) {
+          black += k; // black and dark gray: lettering, lines
+          blackAt[y * w + x] = 1;
+        }
+        if (C >= 0.1) vivid += k; // in color, no doubt about it
         if (a <= 200) soft += k; // see-through ink: the edges of things, and all there is of thin lines
         if (a > 200) {
           solidN++;
@@ -50,6 +75,18 @@
           light += k;
           if (onEdge) edgeLight += k;
         } else if (L < 0.4) dark += k;
+      }
+    }
+    // Lettering and lines are strokes: hardly a black pixel with black on all four sides. A
+    // black shape (a stripe of a flag, the plate of a badge, a head of hair) is mostly inside.
+    let blackN = 0;
+    let inside = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const at = y * w + x;
+        if (!blackAt[at]) continue;
+        blackN++;
+        if (x > 0 && y > 0 && x < w - 1 && y < h - 1 && blackAt[at - 1] && blackAt[at + 1] && blackAt[at - w] && blackAt[at + w]) inside++;
       }
     }
     // A drawing is made of a handful of flat colors; a photo of hundreds, none of them common.
@@ -68,6 +105,9 @@
       // color, a good deal for anything with shading
       spreadL: solidN ? Math.sqrt(Math.max(0, solidL2 / solidN - (solidL / solidN) ** 2)) : 0,
       blackFrac: ink ? black / ink : 0,
+      // how much of the black ink is stroke rather than area
+      blackThin: blackN ? 1 - inside / blackN : 0,
+      vividFrac: ink ? vivid / ink : 0,
       transparentFrac: total ? transparent / total : 1,
       lightFrac: total ? light / total : 0,
       paleFrac: total ? pale / total : 0,
@@ -100,6 +140,13 @@
       const lines = s.softFrac >= 0.18;
       const drawing = lines || !!(hints && hints.drawing);
       const oneTone = s.spreadL <= 0.04; // no shading: one flat color, or all thin strokes
+      // A logo: a mark in color next to lettering in black - a handful of flat colors (an
+      // illustration or a cut-out photo has many), the black in strokes (not a stripe of a
+      // flag or the plate of a badge: there black is one of the colors), and nothing pale (a
+      // pale box would be a diagram's, with the lettering written on it). Flipped, the mark
+      // would change its colors; left alone, the lettering is lost on a dark page. Only the
+      // dark, colorless ink is made light.
+      if (s.blackFrac >= 0.2 && s.blackThin >= 0.6 && s.vividFrac >= 0.05 && s.paleFrac <= 0.02 && s.flat >= 0.75) return { kind: 'lift', amount: +s.blackFrac.toFixed(2) };
       // dark ink without much color to it: flipped, it reads as the same thing in light ink
       // (a dark red or navy shape would come out pink or sky blue)
       if (s.darkFrac >= 0.6 && s.meanL < 0.4 && s.meanC <= 0.08 && (lines || oneTone)) return { kind: 'glyph', amount: 1 };
@@ -188,5 +235,5 @@
     return `url("data:image/svg+xml,${encodeURIComponent(svg)}#f")`;
   }
 
-  D.imagestats = { measure, classify, fit, lighten, recolorSvg, dimFilter, SIDE };
+  D.imagestats = { measure, classify, fit, lighten, recolorSvg, dimFilter, liftFilter, SIDE };
 })();

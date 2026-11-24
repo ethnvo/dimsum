@@ -165,6 +165,20 @@ test('a dark logo on transparency is flipped to light; light and colorful ones a
   await page.close();
 });
 
+test('a logo with a mark in color and lettering in black keeps its colors and gets its lettering lifted to light', async () => {
+  const page = await open('img', 'images.html');
+  const f = await untilStyle(page, '#wordmark', 'filter', (v) => /data:image\/svg/.test(v || ''), { message: 'the logo to get its filter' });
+  assert.match(decodeURIComponent(f), /feMerge/, 'the one that lifts dark ink, not a flip and not a dimmer');
+  const box = await page.locator('#wordmark').boundingBox();
+  const mark = await pixel(page, box.x + 28, box.y + 36); // inside the teal mark
+  const letter = await pixel(page, box.x + 66, box.y + 36); // inside a stroke of the lettering
+  const between = await pixel(page, box.x + 72, box.y + 36); // the gap between two strokes: the page shows through
+  assert.ok(Math.abs(mark[0] - 22) <= 4 && Math.abs(mark[1] - 163) <= 4 && Math.abs(mark[2] - 148) <= 4, `the mark is still teal: ${mark}`);
+  assert.ok(letter.every((v) => v > 190), `the lettering is light now: ${letter}`);
+  assert.ok(between.every((v) => v < 60), `and nothing was painted where the picture is empty: ${between}`);
+  await page.close();
+});
+
 test('images served from other origins get the same treatment', async () => {
   const page = await open('img', 'images.html');
   await untilDimmed(page, '#product-xo');

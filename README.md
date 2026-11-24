@@ -14,9 +14,10 @@ Dark mode for Chrome that knows when to stay out of the way.
   screenshot of a light app: the white is dimmed, more the whiter the picture is, while the
   colors in it are left alone (a green rug on white keeps its green). Ordinary photos are
   not touched. Dark logos and line drawings on transparent backgrounds are flipped to light
-  so they don't vanish; diagrams and dark products with nothing behind them get a light
-  backing instead, so their black lettering stays readable. This also runs on sites that
-  are dark by themselves.
+  so they don't vanish; a logo with a mark in color next to black lettering keeps its
+  colors and has only the lettering made light; diagrams and dark products with nothing
+  behind them get a light backing instead, so their black lettering stays readable. This
+  also runs on sites that are dark by themselves.
 - **No white flash** on sites it has seen before.
 - **The page's DOM is never modified.** No injected elements, attributes or inline styles,
   so editors, frameworks and anything that saves the page's HTML are unaffected.
@@ -109,6 +110,8 @@ start dark before settings load).
   (its dark marks are meant to sit on that white).
 - Text over a bright photo is handled by darkening the photo, which is safe but not pretty.
 - Maps and other canvases stay bright (see simple invert), as do ads in frames.
+- Logos whose dark parts are in color (navy lettering, say) keep them, readable or not;
+  only black and dark gray ink is lifted.
 - Rules inside an anonymous `@layer` are not converted (there is no way to rejoin such a layer).
 - A theme switch that leaves no trace on `<html>` or `<body>` and happens with nobody
   clicking or typing (on a timer, say) is only noticed at the next routine look, minutes later.
