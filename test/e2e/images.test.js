@@ -1,0 +1,134 @@
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { serve, launch, waitFor, style, untilStyle, untilColor, pixel, state, setStorage, SURFACE } from './harness.js';
+
+let server, browser, plain;
+before(async () => {
+  server = await serve();
+  browser = await launch();
+  plain = await launch({ extension: false });
+});
+after(async () => {
+  await browser?.close();
+  await plain?.close();
+  await server?.close();
+});
+
+async function open(host, file, b = browser) {
+  const page = await b.ctx.newPage();
+  await page.goto(server.url(host, file));
+  return page;
+}
+const dimmed = (f) => { const m = /^brightness\((0?\.\d+)\)$/.exec(f || ''); return m ? Number(m[1]) : null; };
+const untilDimmed = (page, sel) => untilStyle(page, sel, 'filter', (f) => dimmed(f) !== null && dimmed(f) < 1);
+const untilFlipped = (page, sel) => untilStyle(page, sel, 'filter', (f) => /invert/.test(f || ''));
+async function cornerOf(page, sel) {
+  const box = await page.locator(sel).boundingBox();
+  return pixel(page, box.x + 3, box.y + 3);
+}
+async function centerOf(page, sel) {
+  const box = await page.locator(sel).boundingBox();
+  return pixel(page, box.x + box.width / 2, box.y + box.height / 2);
+}
+
+test('an image on a white background is dimmed, and the whiter it is the more', async () => {
+  const page = await open('img', 'images.html');
+  const product = dimmed(await untilDimmed(page, '#product'));
+  const whiteOnWhite = dimmed(await untilDimmed(page, '#wow'));
+  assert.ok(product >= 0.7 && product <= 0.9, `product brightness ${product}`);
+  assert.ok(whiteOnWhite < product, `white-on-white ${whiteOnWhite} should be dimmer than ${product}`);
+  const [r, g, b] = await cornerOf(page, '#product');
+  assert.ok(r < 232 && r > 150 && r === g && g === b, `white corner now ${[r, g, b]}`);
+  await page.close();
+});
+
+test('photos are not touched, dark or bright', async () => {
+  const page = await open('img', 'images.html');
+  await untilDimmed(page, '#product'); // the page has been processed
+  await untilDimmed(page, '#product-xo');
+  assert.equal(await style(page, '#photo', 'filter'), 'none');
+  assert.equal(await style(page, '#sky', 'filter'), 'none');
+  await page.close();
+});
+
+test('a dark logo on transparency is flipped to light; light and colorful ones are left alone', async () => {
+  const page = await open('img', 'images.html');
+  await untilFlipped(page, '#logo-dark');
+  const [r, g, b] = await centerOf(page, '#logo-dark');
+  assert.ok(r > 190 && g > 190 && b > 190, `logo is now ${[r, g, b]}`);
+  assert.equal(await style(page, '#logo-light', 'filter'), 'none');
+  assert.equal(await style(page, '#logo-color', 'filter'), 'none');
+  await page.close();
+});
+
+test('images served from other origins get the same treatment', async () => {
+  const page = await open('img', 'images.html');
+  await untilDimmed(page, '#product-xo');
+  await untilFlipped(page, '#logo-dark-xo');
+  await page.close();
+});
+
+test('svg images are judged too, same-origin and not', async () => {
+  const page = await open('img', 'images.html');
+  await untilFlipped(page, '#svg');
+  await untilFlipped(page, '#svg-xo');
+  await page.close();
+});
+
+test('srcset-only images, images in shadow roots, late and swapped images are all handled', async () => {
+  const page = await open('img', 'images.html');
+  await untilDimmed(page, '#srcset');
+  await untilDimmed(page, 'x-pic >>> #in-shadow');
+  await page.evaluate(() => window.later());
+  await untilDimmed(page, '#added');
+  assert.equal(await style(page, '#photo', 'filter'), 'none');
+  await page.evaluate(() => window.swap());
+  await untilDimmed(page, '#photo');
+  await page.close();
+});
+
+test('nothing is written to the image elements or the page', async () => {
+  const page = await open('img', 'images.html');
+  const reference = await open('img', 'images.html', plain);
+  await untilDimmed(page, '#product');
+  await untilFlipped(page, '#logo-dark');
+  assert.equal(await page.evaluate(() => document.documentElement.outerHTML), await reference.evaluate(() => document.documentElement.outerHTML));
+  await page.close();
+  await reference.close();
+});
+
+test('on a site that is already dark: glare is dimmed, a dark logo flips only where its backdrop is dark', async () => {
+  const page = await open('imgdark', 'dark-images.html');
+  await untilDimmed(page, '#product');
+  await untilFlipped(page, '#logo-dark');
+  assert.equal(await style(page, '#photo', 'filter'), 'none');
+  assert.equal(await style(page, '#logo-on-card', 'filter'), 'none', 'a dark logo on a white card must stay dark');
+  assert.equal((await state(browser, 'imgdark.localhost')).active, false, 'the color engine stays off on a dark site');
+  await page.close();
+});
+
+test('the image setting switches it off live, and the strength setting changes how much', async () => {
+  const page = await open('imgset', 'images.html');
+  const normal = dimmed(await untilDimmed(page, '#product'));
+  try {
+    await setStorage(browser, { settings: { imageStrength: 0.5 } });
+    await untilStyle(page, '#product', 'filter', (f) => dimmed(f) !== null && dimmed(f) < normal - 0.1);
+    await setStorage(browser, { settings: { images: false } });
+    await untilStyle(page, '#product', 'filter', 'none');
+    await untilStyle(page, '#logo-dark', 'filter', 'none');
+    await untilColor(page, 'body', 'background-color', SURFACE); // the rest of dark mode is unaffected
+  } finally {
+    await setStorage(browser, { settings: {} });
+  }
+  await untilDimmed(page, '#product');
+  await page.close();
+});
+
+test('with dark mode off for a site, its images are left alone too', async () => {
+  await setStorage(browser, { [`s:${server.host('imgoff')}`]: { mode: 'off' } });
+  const page = await open('imgoff', 'images.html');
+  await page.waitForTimeout(900);
+  assert.equal(await style(page, '#product', 'filter'), 'none');
+  assert.equal(await style(page, '#logo-dark', 'filter'), 'none');
+  await page.close();
+});

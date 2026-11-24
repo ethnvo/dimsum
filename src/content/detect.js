@@ -114,5 +114,23 @@
     return verdict;
   }
 
-  D.detect = { sample, parseComputed, lightness };
+  // Lightness of whatever is painted behind `el`: the nearest ancestor with a real background,
+  // else the page canvas. null when an image sits behind it and we cannot tell.
+  function backdropOf(el, pageForcedDark) {
+    for (let node = el.parentNode; node; node = node.parentNode || node.host) {
+      if (node.nodeType !== 1) continue;
+      const cs = getComputedStyle(node);
+      const bg = parseComputed(cs.backgroundColor);
+      if (bg && bg[3] >= 0.5) return lightness(bg);
+      const image = cs.backgroundImage;
+      if (image && image !== 'none') {
+        const stops = [...image.matchAll(/rgba?\([^)]*\)/g)].map((m) => color.parse(m[0])).filter((c) => c && c[3] >= 0.5);
+        if (stops.length) return stops.reduce((sum, c) => sum + lightness(c), 0) / stops.length;
+        return null;
+      }
+    }
+    return pageForcedDark ? 0.18 : canvasLightness();
+  }
+
+  D.detect = { sample, parseComputed, lightness, backdropOf };
 })();

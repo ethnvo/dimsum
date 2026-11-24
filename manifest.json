@@ -23,12 +23,14 @@
       "js": [
         "src/shared/color.js",
         "src/shared/cssvalue.js",
+        "src/shared/imagestats.js",
         "src/shared/settings.js",
         "src/content/bridge.js",
         "src/content/scopes.js",
+        "src/content/detect.js",
         "src/content/inline.js",
         "src/content/engine.js",
-        "src/content/detect.js",
+        "src/content/images.js",
         "src/content/main.js"
       ],
       "run_at": "document_start",

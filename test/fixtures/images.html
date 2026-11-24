@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Images</title>
+<style>
+  body { background: #fff; color: #000; margin: 0; }
+  img { display: inline-block; margin: 4px; vertical-align: top; }
+</style>
+</head>
+<body>
+<img id="product" src="/gen/product-white.png" width="120" height="120" alt="">
+<img id="product-xo" src="{{cdn}}/gen/product-white.png" width="120" height="120" alt="">
+<img id="wow" src="/gen/product-white-on-white.png" width="120" height="120" alt="">
+<img id="photo" src="/gen/photo-dark.png" width="120" height="90" alt="">
+<img id="sky" src="{{cdn}}/gen/photo-sky.png" width="120" height="90" alt="">
+<br>
+<img id="logo-dark" src="/gen/logo-dark.png" width="96" height="48" alt="">
+<img id="logo-dark-xo" src="{{cdn}}/gen/logo-dark.png" width="96" height="48" alt="">
+<img id="logo-light" src="/gen/logo-light.png" width="96" height="48" alt="">
+<img id="logo-color" src="/gen/logo-color.png" width="96" height="48" alt="">
+<img id="svg" src="/logo.svg" width="60" height="30" alt="">
+<img id="svg-xo" src="{{cdn}}/logo.svg" width="60" height="30" alt="">
+<img id="srcset" srcset="/gen/product-white.png?set 1x" width="60" height="60" alt="">
+<x-pic></x-pic>
+<div id="later"></div>
+<script>
+  customElements.define('x-pic', class extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: 'open' }).innerHTML = '<img id="in-shadow" src="/gen/product-white.png?shadow" width="60" height="60" alt="">';
+    }
+  });
+  window.later = () => {
+    document.getElementById('later').innerHTML = '<img id="added" src="/gen/product-white.png?late" width="60" height="60" alt="">';
+  };
+  window.swap = () => { document.getElementById('photo').src = '/gen/product-white.png?swapped'; };
+</script>
+</body>
+</html>

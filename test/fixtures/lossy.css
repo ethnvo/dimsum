@@ -1,0 +1,3 @@
+.linked-lossy-border, .xo-lossy-border { border: solid var(--line); border-width: 2px 0; }
+.linked-lossy-bg, .xo-lossy-bg { background: var(--bg) no-repeat; background-size: cover; }
+.plain-rule { margin: 0; }

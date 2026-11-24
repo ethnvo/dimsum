@@ -65,7 +65,16 @@
   // ---- on / off ------------------------------------------------------------------------------
 
   function idle() {
-    if (!active && !veil && !(D.images && D.images.isActive()) && scopes.isRunning()) scopes.stop();
+    if (!active && !veil && !D.images.isActive() && scopes.isRunning()) scopes.stop();
+  }
+
+  // Images are handled whenever the page ends up dark - by our doing or its own.
+  function syncImages(pageChanged) {
+    const on = settings.images && mode !== 'off' && (active || verdict === 'dark');
+    if (on && !scopes.isRunning()) scopes.start();
+    D.images.configure(on, settings.imageStrength);
+    if (on && pageChanged) D.images.reset();
+    idle();
   }
 
   function activate() {
@@ -78,7 +87,7 @@
     const done = () => engine.whenSettled(hideVeil);
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', done, { once: true });
     else done();
-    D.images?.refresh();
+    syncImages(true);
     report();
   }
 
@@ -88,8 +97,7 @@
     engine.stop();
     D.inline?.stop();
     hideVeil();
-    D.images?.refresh();
-    idle();
+    syncImages(true);
     report();
   }
 
@@ -115,6 +123,7 @@
       deactivate();
       hideVeil();
     }
+    syncImages(false);
     remember();
     report();
   }
@@ -161,7 +170,7 @@
       hideVeil();
       judge();
     }
-    D.images?.refresh();
+    syncImages(false);
     report();
   }
 

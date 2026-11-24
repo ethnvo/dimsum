@@ -12,6 +12,7 @@
   const INTERESTING = /color|background|border|outline|shadow|fill|stroke|column-rule|text-decoration|--/i;
   const PRINT_ONLY = /^\s*(only\s+)?print\s*$/i;
   const BASE_CSS = ':root{color-scheme:dark !important}';
+  const TWIN = '--dimsum-sh-';
 
   let active = false;
   let theme = null;
@@ -70,12 +71,13 @@
 
   function genStyle(style, ctx) {
     let out = '';
+    let fromShorthands = ''; // goes first, so longhands the rule set explicitly still win
     let handled = null;
     let clip;
     for (let i = 0, n = style.length; i < n; i++) {
       const name = style[i];
       if (name.charCodeAt(0) === 45 && name.charCodeAt(1) === 45) {
-        noteDef(name, style.getPropertyValue(name));
+        if (!name.startsWith(TWIN)) noteDef(name, style.getPropertyValue(name));
         continue;
       }
       if (name === 'color-scheme') {
@@ -85,16 +87,20 @@
       if (!(name in PROPS)) continue;
       const value = style.getPropertyValue(name);
       if (value === '') {
-        // The value is locked inside a shorthand that uses var(); read the shorthand instead.
+        // The value is locked inside a shorthand that uses var(); read the shorthand instead
+        // (or the note we left beside it in our own copy of the sheet, see addTwins).
+        let found = false;
         for (const sh of cssvalue.shorthandsFor(name)) {
-          const raw = style.getPropertyValue(sh);
+          const raw = style.getPropertyValue(sh) || style.getPropertyValue(TWIN + sh);
           if (!raw) continue;
+          found = true;
           if (!(handled ||= new Set()).has(sh)) {
             handled.add(sh);
-            for (const d of cssvalue.shorthand(sh, raw, ctx)) out += `${d.prop}:${d.value}${prio(style, name)};`;
+            for (const d of cssvalue.shorthand(sh, raw, ctx)) fromShorthands += `${d.prop}:${d.value}${prio(style, name)};`;
           }
           break;
         }
+        if (!found) ctx.lossy++;
         continue;
       }
       let c = ctx;
@@ -106,7 +112,7 @@
       const next = cssvalue.rewrite(name, value, c);
       if (next !== null) out += `${name}:${next}${prio(style, name)};`;
     }
-    return out;
+    return fromShorthands + out;
   }
 
   const has = (name) => typeof globalThis[name] === 'function';
@@ -133,10 +139,11 @@
       } else {
         const unknownBefore = ctx.unknown.size;
         const waitingBefore = ctx.waiting;
+        const lossyBefore = ctx.lossy;
         const body = genStyle(rule.style, ctx);
         const kids = rule.cssRules && rule.cssRules.length ? genRules(rule.cssRules, ctx) : '';
         t = body || kids ? `${rule.selectorText}{${body}${kids}}` : '';
-        if (ctx.unknown.size !== unknownBefore || ctx.waiting !== waitingBefore || t.includes('url(')) return t;
+        if (ctx.unknown.size !== unknownBefore || ctx.waiting !== waitingBefore || ctx.lossy !== lossyBefore || t.includes('url(')) return t;
       }
       if (ruleCache.size > 60000) ruleCache.clear();
       ruleCache.set(key, t);
@@ -180,7 +187,9 @@
     let text;
     try {
       const sheet = rule.styleSheet;
+      const lossyBefore = ctx.lossy;
       text = sheet ? genRules(sheet.cssRules, inner) : '';
+      if (sheet && ctx.lossy !== lossyBefore) text = fromCopy(href, sheet.cssRules, ctx) ?? text;
     } catch {
       text = genCopy(href, ctx);
     }
@@ -192,7 +201,33 @@
     return text;
   }
 
-  // ---- stylesheets we may not read (other origins): fetch a copy through the worker ---------
+  // ---- our own copies of stylesheets ---------------------------------------------------------
+  // Two reasons to parse a copy of a sheet ourselves: the page may not read it (another
+  // origin), or the browser can no longer tell us what it says. `border: 1px solid var(--c)`
+  // followed by `border-width: 2px` leaves every border longhand "pending" with no text to
+  // read back. In our copy each var() shorthand gets a custom-property twin next to it
+  // (`--dimsum-sh-border: 1px solid var(--c)`), which survives.
+
+  const SHORTHAND_DECL = /([{;]\s*)(background|border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-color)?|outline|column-rule|text-decoration|-webkit-text-stroke)(\s*:\s*)([^;{}"']*\bvar\([^;{}"']*)/gi;
+  const IMPORT_STMT = /@import\s+(?:url\(\s*)?(["']?)([^"')\s;]+)\1\s*\)?([^;]*);/gi;
+
+  function parseCopy(text, baseURL) {
+    const imports = [];
+    const body = text
+      .replace(IMPORT_STMT, (_, _q, url, tail) => {
+        const cond = tail.trim();
+        try {
+          imports.push({ href: new URL(url, baseURL).href, media: /layer|supports/i.test(cond) ? '' : cond });
+        } catch {
+          /* bad url */
+        }
+        return '';
+      })
+      .replace(SHORTHAND_DECL, (_, pre, prop, colon, value) => `${pre}${TWIN}${prop.toLowerCase()}:${value};${prop}${colon}${value}`);
+    const sheet = new CSSStyleSheet({ baseURL });
+    sheet.replaceSync(body);
+    return { sheet, imports };
+  }
 
   function requestCopy(href) {
     copies.set(href, { state: 'pending' });
@@ -201,19 +236,7 @@
       .fetchCss(href)
       .then((text) => {
         if (typeof text !== 'string') throw new Error('no css');
-        const imports = [];
-        const body = text.replace(/@import\s+(?:url\(\s*)?(["']?)([^"')\s;]+)\1\s*\)?([^;]*);/gi, (_, _q, url, tail) => {
-          const cond = tail.trim();
-          try {
-            imports.push({ href: new URL(url, href).href, media: /layer|supports/i.test(cond) ? '' : cond });
-          } catch {
-            /* bad url */
-          }
-          return '';
-        });
-        const sheet = new CSSStyleSheet({ baseURL: href });
-        sheet.replaceSync(body);
-        copies.set(href, { sheet, imports });
+        copies.set(href, parseCopy(text, href));
       })
       .catch(() => copies.set(href, { state: 'failed' }))
       .finally(() => {
@@ -221,6 +244,47 @@
         for (const e of entries.values()) if (e.waiting) e.sig = null;
         scheduleAll();
       });
+  }
+
+  const ownCount = (rules) => {
+    let n = 0;
+    for (const r of rules) if (!(r instanceof CSSImportRule)) n++;
+    return n;
+  };
+
+  // Override text for a readable sheet at `href`, generated from our copy instead of the
+  // live rules. null while the copy is not there (yet), or when the page has edited the
+  // live sheet since it loaded - then the live rules are the truth.
+  function fromCopy(href, liveRules, ctx) {
+    let c = copies.get(href);
+    if (!c) {
+      requestCopy(href);
+      c = copies.get(href);
+    }
+    if (c.state === 'pending') ctx.waiting = true;
+    if (!c.sheet || ownCount(liveRules) !== c.sheet.cssRules.length) return null;
+    return genCopy(href, ctx);
+  }
+
+  // Same idea for a <style> element, whose text is right there.
+  const styleCopies = new Map();
+  function fromStyleText(node, liveRules, ctx) {
+    const text = node.textContent;
+    if (!text || !text.trim()) return null;
+    let c = styleCopies.get(text);
+    if (!c) {
+      if (styleCopies.size >= 12) styleCopies.delete(styleCopies.keys().next().value);
+      try {
+        c = parseCopy(text, ctx.baseURL);
+      } catch {
+        return null;
+      }
+      styleCopies.set(text, c);
+    }
+    if (ownCount(liveRules) !== c.sheet.cssRules.length) return null;
+    let out = '';
+    for (const r of liveRules) if (r instanceof CSSImportRule) out += genImport(r, ctx);
+    return out + genRules(c.sheet.cssRules, ctx);
   }
 
   function genCopy(href, ctx) {
@@ -280,7 +344,7 @@
     if (src.disabled) return;
     const media = src.media.mediaText;
     if (PRINT_ONLY.test(media)) return;
-    const ctx = { theme, baseURL: src.href || document.baseURI, varType, unknown: new Set(), waiting: false };
+    const ctx = { theme, baseURL: src.href || document.baseURI, varType, unknown: new Set(), waiting: false, lossy: 0 };
     let text = '';
     let rules = null;
     try {
@@ -288,8 +352,14 @@
     } catch {
       /* not readable from here */
     }
-    if (rules) text = genRules(rules, ctx);
-    else if (src.href) text = genCopy(src.href, ctx);
+    if (rules) {
+      text = genRules(rules, ctx);
+      if (ctx.lossy) {
+        const node = src.ownerNode;
+        const better = src.href ? fromCopy(src.href, rules, ctx) : node && node.localName === 'style' ? fromStyleText(node, rules, ctx) : null;
+        if (better !== null) text = better;
+      }
+    } else if (src.href) text = genCopy(src.href, ctx);
     if (text && media && media !== 'all') text = `@media ${media}{${text}}`;
     if (ctx.unknown.size) e.unknown = ctx.unknown;
     e.waiting = ctx.waiting;

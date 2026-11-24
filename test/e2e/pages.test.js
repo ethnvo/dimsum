@@ -53,6 +53,17 @@ test('shadows and gradients built from variables are converted', async () => {
   await page.close();
 });
 
+test('a var() shorthand partly overridden by a longhand is still converted', async () => {
+  const page = await converted('vars', 'vars.html');
+  for (const [where, border, bg] of [['style element', '#lb1', '#lg1'], ['same-origin file', '#lb2', '#lg2'], ['other origin', '#lb3', '#lg3']]) {
+    await untilColor(page, border, 'border-top-color', EDGE, { message: `${where}: border` });
+    await untilColor(page, bg, 'background-color', SURFACE, { message: `${where}: background` });
+    assert.equal(await style(page, border, 'border-top-width'), '2px', where);
+    assert.equal(await style(page, bg, 'background-size'), 'cover', where);
+  }
+  await page.close();
+});
+
 test('a variable holding an image is left alone', async () => {
   const page = await converted('vars', 'vars.html');
   assert.match(await style(page, '.k', 'background-image'), /paper\.png/);

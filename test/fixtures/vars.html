@@ -22,7 +22,12 @@
   .j { --local: #fff; background: var(--local); }
   .k { background: var(--img); height: 20px; }
   .m { background-color: color-mix(in srgb, var(--bg), white 50%); }
+  /* a longhand after a var() shorthand: the browser can no longer hand the shorthand back */
+  .lossy-border { border: solid var(--line); border-width: 2px 0; }
+  .lossy-bg { background: var(--bg) no-repeat; background-size: cover; }
 </style>
+<link rel="stylesheet" href="/lossy.css">
+<link rel="stylesheet" href="{{cdn}}/lossy.css?xo">
 <style>
   :root { --late: #fff; --img: url(/gen/paper.png); }
 </style>
@@ -40,6 +45,12 @@
 <div class="j">j</div>
 <div class="k">k</div>
 <div class="m">m</div>
+<div class="lossy-border" id="lb1">lossy border (style element)</div>
+<div class="lossy-bg" id="lg1">lossy background (style element)</div>
+<div class="linked-lossy-border" id="lb2">lossy border (same-origin file)</div>
+<div class="linked-lossy-bg" id="lg2">lossy background (same-origin file)</div>
+<div class="xo-lossy-border" id="lb3">lossy border (other origin)</div>
+<div class="xo-lossy-bg" id="lg3">lossy background (other origin)</div>
 <div class="rt" style="--bg: #000"><div class="a" id="rt-a">scoped black</div></div>
 <script>
   window.flip = () => document.documentElement.style.setProperty('--bg', '#102030');
