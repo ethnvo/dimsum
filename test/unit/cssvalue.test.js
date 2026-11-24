@@ -14,7 +14,10 @@ const INK = 'rgb(232, 232, 232)'; // black as text
 const types = { '--surface': true, '--gap': false };
 const mk = (extra = {}) => ({ theme, baseURL: 'https://cdn.example.com/css/site.css', varType: (n) => types[n], unknown: new Set(), ...extra });
 const rw = (prop, value, c = mk()) => cssvalue.rewrite(prop, value, c);
-const browserExpr = (origin) => new RegExp('^oklch\\(from ' + origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' .+ h / alpha\\)$');
+// A browser-evaluated conversion wrapped around `origin` (the exact formula is checked in the browser tests).
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const browserExpr = (origin) => new RegExp('^okl(ab|ch)\\(from (oklab\\(from )?' + esc(origin) + ' .+ / alpha\\)$');
+const wraps = (text, origin) => new RegExp('^okl(ab|ch)\\(from (oklab\\(from )?' + esc(origin) + ' ').test(text);
 
 test('converts a literal color to a literal color', () => {
   assert.equal(rw('background-color', 'rgb(255, 255, 255)'), SURFACE);
@@ -99,7 +102,7 @@ test('folds light shadow rings down and keeps dark shadows', () => {
 test('inside a list, only variables known to be colors are wrapped', () => {
   const c = mk();
   const out = rw('box-shadow', '0 0 0 var(--gap) #fff, 0 0 0 4px var(--surface)', c);
-  assert.ok(out.startsWith(`0 0 0 var(--gap) ${EDGE}, 0 0 0 4px oklch(from var(--surface) `), out);
+  assert.ok(out.startsWith(`0 0 0 var(--gap) ${EDGE}, 0 0 0 4px okl`) && out.includes('(from var(--surface) '), out);
   assert.equal(c.unknown.size, 0);
 });
 
@@ -167,7 +170,7 @@ test('border shorthand: does not guess when the variable could be the width', ()
 test('border-color shorthand: every part is a color', () => {
   const [d] = sh('border-color', 'var(--a) #fff');
   assert.equal(d.prop, 'border-color');
-  assert.ok(d.value.startsWith('oklch(from var(--a) ') && d.value.endsWith(` ${EDGE}`), d.value);
+  assert.ok(wraps(d.value, 'var(--a)') && d.value.endsWith(` ${EDGE}`), d.value);
 });
 
 test('background shorthand: color and gradient come out as longhands, images are not re-emitted', () => {
@@ -190,7 +193,7 @@ test('background shorthand: a lone variable is only wrapped once it is known to 
 test('background shorthand: variables inside a gradient', () => {
   const [d] = sh('background', 'linear-gradient(var(--surface), #fff)');
   assert.equal(d.prop, 'background-image');
-  assert.ok(d.value.startsWith('linear-gradient(oklch(from var(--surface) ') && d.value.endsWith(`, ${SURFACE})`), d.value);
+  assert.ok(d.value.startsWith('linear-gradient(okl') && d.value.includes('(from var(--surface) ') && d.value.endsWith(`, ${SURFACE})`), d.value);
 });
 
 test('text-decoration shorthand', () => {

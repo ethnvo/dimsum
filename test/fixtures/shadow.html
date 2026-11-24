@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Shadow DOM</title>
+<style>body { background: #fff; color: #000; margin: 0; }</style>
+</head>
+<body>
+<x-open></x-open>
+<x-closed></x-closed>
+<x-adopted></x-adopted>
+<x-late></x-late>
+<div id="plain-host"></div>
+<div class="cij">css-in-js</div>
+<div class="adopted-doc">document adopted sheet</div>
+<script>
+  const shared = new CSSStyleSheet();
+  shared.replaceSync('.s { background: #fff; color: #000; } :host { display: block; border: 1px solid #fff; }');
+
+  customElements.define('x-open', class extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: 'open' }).innerHTML = '<style>.s { background: #fff; color: #000; }</style><p class="s">open</p><x-inner></x-inner><p class="in" style="background:#fff">inline in shadow</p>';
+    }
+  });
+  customElements.define('x-inner', class extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: 'open' }).innerHTML = '<style>.s { background: #fff; }</style><p class="s">nested</p>';
+    }
+  });
+  customElements.define('x-closed', class extends HTMLElement {
+    constructor() {
+      super();
+      const root = this.attachShadow({ mode: 'closed' });
+      root.innerHTML = '<style>.s { background: #fff; color: #000; }</style><p class="s">closed</p>';
+      window.__closed = root;
+    }
+  });
+  customElements.define('x-adopted', class extends HTMLElement {
+    constructor() {
+      super();
+      const root = this.attachShadow({ mode: 'open' });
+      root.adoptedStyleSheets = [shared];
+      root.innerHTML = '<p class="s">adopted</p>';
+    }
+  });
+
+  const docSheet = new CSSStyleSheet();
+  docSheet.replaceSync('.adopted-doc { background: #fff; }');
+  document.adoptedStyleSheets = [docSheet];
+
+  // things that happen later, with no stylesheet element being added or removed
+  window.later = () => {
+    customElements.define('x-late', class extends HTMLElement {
+      constructor() {
+        super();
+        this.attachShadow({ mode: 'open' }).innerHTML = '<style>.s { background: #fff; }</style><p class="s">late</p>';
+      }
+    });
+    const st = document.createElement('style');
+    document.head.append(st);
+    st.sheet.insertRule('.cij { background: #fff; }', 0);
+    document.getElementById('plain-host').attachShadow({ mode: 'open' }).innerHTML = '<style>.s { background: #fff; }</style><p class="s">plain div host</p>';
+  };
+  window.reassign = () => {
+    const another = new CSSStyleSheet();
+    another.replaceSync('.adopted-doc { color: #000; }');
+    document.adoptedStyleSheets = [docSheet, another];
+  };
+</script>
+</body>
+</html>

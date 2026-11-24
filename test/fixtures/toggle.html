@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Theme toggle</title>
+<style>
+  body { background: #fff; color: #000; margin: 0; min-height: 100vh; }
+  .cta { background: #000; color: #fff; }
+  .dark body { background: #111; color: #eee; }
+  .dark .cta { background: #fff; color: #000; }
+</style>
+</head>
+<body>
+<h1>Has its own dark theme</h1>
+<button class="cta">Call to action</button>
+<script>
+  window.toggleTheme = () => document.documentElement.classList.toggle('dark');
+</script>
+</body>
+</html>

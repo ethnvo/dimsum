@@ -167,13 +167,13 @@
 
   function report() {
     if (!isTop) return;
-    const state = currentState();
+    const state = { host: topHost, mode, active, verdict };
     const key = JSON.stringify(state);
     if (key === lastReport) return;
     lastReport = key;
     D.bridge.status(state);
   }
-  const currentState = () => ({ host: topHost, mode, active, verdict, engine: active ? 'dynamic' : null });
+  const currentState = () => ({ host: topHost, mode, active, verdict, engine: active ? 'dynamic' : null, stats: active ? engine.stats() : null });
 
   // ---- wiring ------------------------------------------------------------------------------------
 

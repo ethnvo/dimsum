@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Inline styles</title></head>
+<body style="background:#fff;color:#000;margin:0">
+<div id="a" style="background-color: #FFFFFF; color:#000">canonical-ish</div>
+<div id="b" style="color:#000;background:#fff url(/gen/paper.png) no-repeat; background-size: 10px 10px">shorthand with image</div>
+<div id="c" style="border: 3px solid #fff">border shorthand</div>
+<div id="light-parent" style="color:#ffffff"><div id="only-bg" style="background-color:#000">only a background</div></div>
+<table><tr><td id="td" bgcolor="#ffffff"><font id="font" color="#000000">legacy</font></td></tr></table>
+<svg width="40" height="20"><rect id="rect" width="10" height="10" fill="#000"/><path id="pth" stroke="black" d="M0 0L5 5"/></svg>
+<div id="ce" contenteditable="true"><span id="ces" style="color: #000000; background-color: #ffffff">edit me</span></div>
+<div id="dyn">set later by script</div>
+<div id="host"></div>
+<script>
+  window.later = () => {
+    document.getElementById('dyn').style.backgroundColor = '#fff';
+    document.getElementById('host').innerHTML = '<p id="added" style="background:#fff;color:#000">added later</p>';
+  };
+</script>
+</body>
+</html>

@@ -212,18 +212,21 @@
   const n = (v) => String(+v.toFixed(4));
 
   // The same transform as a CSS expression around any <color>, evaluated by the browser.
+  // Chrome throws the hue away when it converts a faintly tinted gray to OKLCH (and would
+  // then tint it pink), so the color first goes through OKLab with its a/b multiplied by 100:
+  // inside the expression `c` is 100x the real chroma and the hue is always well defined.
   function cssExpr(kind, origin, theme) {
     let L, C;
     if (kind === 'fg') {
       const p = theme.fg;
-      L = `max(l, ${n(p.hi)} - ${n(p.slope)} * l + ${n(p.chroma)} * c)`;
-      C = `min(c, max(c * (1 - ${L}) / max(1 - l, 0.001), 0.56 * (1 - ${L})))`;
+      L = `max(l, ${n(p.hi)} - ${n(p.slope)} * l + ${n(p.chroma / 100)} * c)`;
+      C = `min(c, max(c * (1 - ${L}) / max(1 - l, 0.001), 56 * (1 - ${L})))`;
     } else {
       const p = theme[kind];
-      L = `min(l, ${n(p.cap)} + clamp(0, c - 0.025, 0.05) * ${n(p.gain)} - max(0, l - 0.7) * 0.35, ${n(p.pole)} + ${n(p.slope)} * (1 - l) + 1.2 * c)`;
-      C = `min(c, max(c * ${L} / max(l, 0.001), 0.17 * ${L}))`;
+      L = `min(l, ${n(p.cap)} + clamp(0, c - 2.5, 5) * ${n(p.gain / 100)} - max(0, l - 0.7) * 0.35, ${n(p.pole)} + ${n(p.slope)} * (1 - l) + 0.012 * c)`;
+      C = `min(c, max(c * ${L} / max(l, 0.001), 17 * ${L}))`;
     }
-    return `oklch(from ${origin} ${L} ${C} h / alpha)`;
+    return `oklch(from oklab(from ${origin} l calc(a * 100) calc(b * 100) / alpha) ${L} calc(${C} / 100) h / alpha)`;
   }
 
   function format(rgba) {

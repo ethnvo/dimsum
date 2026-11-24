@@ -1,0 +1,4 @@
+@import url("xo-import.css");
+body { background: #fff; color: #000; margin: 0; }
+.xo { background: #fff; color: #000; }
+.xo-url { background: linear-gradient(#fff, #fff), url(gen/paper.png); height: 20px; }

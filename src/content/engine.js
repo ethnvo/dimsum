@@ -19,6 +19,7 @@
   let timer = 0;
   let queued = false;
   let pendingCopies = 0;
+  let spent = 0; // ms of main-thread time used building overrides, for diagnostics
   let ruleCache = new Map(); // rule text -> override text
   const entries = new Map(); // source sheet -> { sig, override, unknown, waiting }
   const scopeSources = new Map(); // scope -> source sheets, in cascade order
@@ -362,11 +363,13 @@
   function run() {
     queued = false;
     if (!active) return;
+    const t0 = performance.now();
     const list = [...dirty];
     dirty.clear();
     for (const s of list) syncScope(s);
     settleUnknown();
     prune();
+    spent += performance.now() - t0;
     if (!pendingCopies) for (const cb of settleListeners.splice(0)) cb();
   }
 
@@ -446,5 +449,6 @@
     busy: () => pendingCopies > 0,
     whenSettled: (cb) => (active && (pendingCopies || queued) ? settleListeners.push(cb) : cb()),
     varType,
+    stats: () => ({ ms: Math.round(spent), sheets: entries.size, overrides: textSheets.size }),
   };
 })();

@@ -26,6 +26,7 @@
         "src/shared/settings.js",
         "src/content/bridge.js",
         "src/content/scopes.js",
+        "src/content/inline.js",
         "src/content/engine.js",
         "src/content/detect.js",
         "src/content/main.js"

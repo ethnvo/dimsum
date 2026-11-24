@@ -81,7 +81,7 @@ export async function serve() {
       body = body.toString().replace(/\{\{(\w+)\}\}/g, (_, host) => `http://${host}.localhost:${port}`);
     }
     const headers = { ...cors };
-    if (url.searchParams.has('csp')) headers['content-security-policy'] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src *";
+    if (url.searchParams.has('csp')) headers['content-security-policy'] = "default-src 'self'; style-src 'self'; img-src *";
     send(200, TYPES[ext] || 'application/octet-stream', body, headers);
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -89,6 +89,7 @@ export async function serve() {
   return {
     // every name is its own origin: http://<name>.localhost:<port>
     origin: (name) => `http://${name}.localhost:${port}`,
+    host: (name) => `${name}.localhost:${port}`,
     url: (name, file) => `http://${name}.localhost:${port}/${file}`,
     hits,
     close: () => new Promise((r) => server.close(r)),
@@ -156,6 +157,83 @@ export const untilStyle = (page, selector, prop, want, opts = {}) =>
     const got = await style(page, selector, prop, opts.pseudo);
     return (typeof want === 'function' ? want(got) : got === want) ? got || true : (await Promise.reject(new Error(`${selector} ${prop} = ${got}`)));
   }, { message: `${selector} { ${prop} } to be ${typeof want === 'function' ? 'acceptable' : want}`, ...opts });
+
+// Like style(), but for colors: resolved to "rgb(r, g, b)" whatever syntax the browser reports
+// (values computed by the browser come back as oklch(...)).
+export function colorOf(page, selector, prop, pseudo = null) {
+  return page.evaluate(([sel, p, ps]) => {
+    let scope = document;
+    let el = null;
+    for (const part of sel.split(' >>> ')) {
+      el = scope.querySelector(part);
+      if (!el) return null;
+      scope = el.shadowRoot || el;
+    }
+    const pen = new OffscreenCanvas(1, 1).getContext('2d');
+    pen.fillStyle = getComputedStyle(el, ps).getPropertyValue(p);
+    pen.fillRect(0, 0, 1, 1);
+    const d = pen.getImageData(0, 0, 1, 1).data;
+    return d[3] === 255 ? `rgb(${d[0]}, ${d[1]}, ${d[2]})` : `rgba(${d[0]}, ${d[1]}, ${d[2]}, ${+(d[3] / 255).toFixed(2)})`;
+  }, [selector, prop, pseudo]);
+}
+
+export const untilColor = (page, selector, prop, want, opts = {}) =>
+  waitFor(async () => {
+    const got = await colorOf(page, selector, prop, opts.pseudo);
+    return (typeof want === 'function' ? want(got) : got === want) ? got || true : (await Promise.reject(new Error(`${selector} ${prop} = ${got}`)));
+  }, { message: `${selector} { ${prop} } to be ${typeof want === 'function' ? 'acceptable' : want}`, ...opts });
+
+// Decodes an 8-bit RGB/RGBA PNG (what screenshots are) so tests can look at real pixels.
+export function decodePng(buf) {
+  let pos = 8;
+  let w, h, bpp;
+  const idat = [];
+  while (pos < buf.length) {
+    const len = buf.readUInt32BE(pos);
+    const type = buf.toString('latin1', pos + 4, pos + 8);
+    const data = buf.subarray(pos + 8, pos + 8 + len);
+    if (type === 'IHDR') {
+      w = data.readUInt32BE(0);
+      h = data.readUInt32BE(4);
+      bpp = data[9] === 6 ? 4 : data[9] === 2 ? 3 : 0;
+      if (data[8] !== 8 || !bpp) throw new Error('unsupported png');
+    } else if (type === 'IDAT') idat.push(data);
+    pos += 12 + len;
+  }
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  const stride = w * bpp;
+  const out = Buffer.alloc(h * stride);
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (stride + 1)];
+    for (let x = 0; x < stride; x++) {
+      const v = raw[y * (stride + 1) + 1 + x];
+      const a = x >= bpp ? out[y * stride + x - bpp] : 0;
+      const b = y ? out[(y - 1) * stride + x] : 0;
+      const c = x >= bpp && y ? out[(y - 1) * stride + x - bpp] : 0;
+      let r = v;
+      if (f === 1) r = v + a;
+      else if (f === 2) r = v + b;
+      else if (f === 3) r = v + ((a + b) >> 1);
+      else if (f === 4) {
+        const p = a + b - c;
+        const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+        r = v + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c);
+      }
+      out[y * stride + x] = r & 255;
+    }
+  }
+  return { w, h, at: (x, y) => [out[y * stride + x * bpp], out[y * stride + x * bpp + 1], out[y * stride + x * bpp + 2]] };
+}
+
+// The color actually painted at a viewport point.
+export async function pixel(page, x, y) {
+  const shot = decodePng(await page.screenshot({ clip: { x: Math.round(x), y: Math.round(y), width: 1, height: 1 } }));
+  return shot.at(0, 0);
+}
+export async function pixelOf(page, selector) {
+  const box = await page.locator(selector).first().boundingBox();
+  return pixel(page, box.x + box.width / 2, box.y + box.height / 2);
+}
 
 // "rgb(1, 2, 3)" / "rgba(1, 2, 3, 0.5)" -> [1, 2, 3, a]
 export function rgb(text) {

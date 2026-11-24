@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Variables</title>
+<style>
+  :root {
+    --bg: #fff; --text: #000; --line: #fff; --rgb: 255, 255, 255; --hsl: 0 0% 100%;
+    --alias: var(--bg); --gap: 4px; --tw-bg-opacity: 1; --shadow-color: #fff;
+  }
+  body { background: var(--bg); color: var(--text); margin: 0; font: 16px/1.4 system-ui, sans-serif; }
+  div { min-height: 12px; }
+  .a { background-color: var(--bg); border: 1px solid var(--line); }
+  .b { background: var(--alias); }
+  .c { background-color: rgba(var(--rgb), 1); }
+  .d { background-color: hsl(var(--hsl)); }
+  .e { background-color: rgb(255 255 255 / var(--tw-bg-opacity)); }
+  .f { box-shadow: 0 0 0 var(--gap) var(--shadow-color); margin: 6px; }
+  .g { background: var(--late); }
+  .h { color: var(--undefined-everywhere, #000); }
+  .i { background: linear-gradient(var(--bg), var(--bg)); height: 20px; }
+  .j { --local: #fff; background: var(--local); }
+  .k { background: var(--img); height: 20px; }
+  .m { background-color: color-mix(in srgb, var(--bg), white 50%); }
+</style>
+<style>
+  :root { --late: #fff; --img: url(/gen/paper.png); }
+</style>
+</head>
+<body>
+<div class="a" id="a">a</div>
+<div class="b">b</div>
+<div class="c">c</div>
+<div class="d">d</div>
+<div class="e">e</div>
+<div class="f">f</div>
+<div class="g">g</div>
+<div class="h">h</div>
+<div class="i" id="i"></div>
+<div class="j">j</div>
+<div class="k">k</div>
+<div class="m">m</div>
+<div class="rt" style="--bg: #000"><div class="a" id="rt-a">scoped black</div></div>
+<script>
+  window.flip = () => document.documentElement.style.setProperty('--bg', '#102030');
+</script>
+</body>
+</html>
