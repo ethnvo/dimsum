@@ -215,5 +215,10 @@
     scopes.applyAll();
   }
 
-  D.inline = { start, stop };
+  D.inline = {
+    start,
+    stop,
+    // what an attribute should become has changed for reasons outside it: look at everything again
+    reconsider: () => active && queueReset(),
+  };
 })();

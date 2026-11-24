@@ -29,7 +29,7 @@
   let spent = 0; // ms of main-thread time used building overrides, for diagnostics
   let runs = 0;
   const builds = []; // recent sheet builds, for diagnostics
-  let ruleCache = new Map(); // rule text -> override text
+  let ruleCache = new Map(); // rule text -> { t: override text, defs: custom properties it declares }
   const entries = new Map(); // source sheet -> { sig, override, unknown, waiting }
   const scopeSources = new Map(); // scope -> source sheets, in cascade order
   const textSheets = new Map(); // override text -> shared sheet
@@ -41,14 +41,19 @@
   const families = new Map(); // custom property -> the kinds of converted copies it has somewhere
   const declared = new Set(); // custom properties some processed rule declares
   const blind = new Set(); // hrefs of stylesheets we can only know through a fetched copy
-  let familyGrew = false; // an already-declared property gained a kind of copy: earlier output is stale
+  const grew = new Set(); // already-declared properties that gained a kind of copy: their earlier output is stale
   let copiesOff = false; // some stylesheet could not be seen at all: copies might be stale, use none
   const onFamily = (name) => {
-    if (declared.has(name)) familyGrew = true;
+    if (declared.has(name)) grew.add(name);
   };
+  // Marks a sheet's override as out of date; `why` is kept for the diagnostics in builds().
+  function redo(e, why) {
+    e.sig = null;
+    e.why = why;
+  }
   function invalidateAll() {
     ruleCache = new Map();
-    for (const e of entries.values()) e.sig = null;
+    for (const e of entries.values()) redo(e, 'everything');
   }
   const dirty = new Set();
   const settleListeners = [];
@@ -114,6 +119,7 @@
         // publish converted copies next to every color a custom property is given
         for (const d of cssvalue.variants(name, value, ctx)) out += `${d.prop}:${d.value}${prio(style, name)};`;
         declared.add(name);
+        ctx.bag.defs.add(name);
         continue;
       }
       if (name === 'color-scheme') {
@@ -183,22 +189,32 @@
 
   function genRule(rule, ctx) {
     if (rule instanceof CSSStyleRule) {
-      const key = rule.cssText;
-      let t = ruleCache.get(key);
-      if (t !== undefined) return t;
-      if (!INTERESTING.test(key)) {
-        t = '';
-      } else {
+      // (a rule with urls in it converts differently depending on where its stylesheet lives)
+      const text = rule.cssText;
+      const key = text.includes('url(') ? `${text}\n${ctx.baseURL}` : text;
+      const hit = ruleCache.get(key);
+      if (hit !== undefined) {
+        if (hit.defs) for (const name of hit.defs) ctx.bag.defs.add(name);
+        return hit.t;
+      }
+      let t = '';
+      let defs = null;
+      if (INTERESTING.test(text)) {
         // Only cache results that did not depend on something still unsettled.
         const before = ctx.tally.miss + ctx.tally.lossy + ctx.waiting.size;
+        const outer = ctx.bag.defs;
+        ctx.bag.defs = new Set(); // what this rule (and the rules nested in it) declares
         ctx.selector = rule.selectorText;
         const body = genStyle(rule.style, ctx);
         const kids = rule.cssRules && rule.cssRules.length ? genRules(rule.cssRules, ctx) : '';
+        if (ctx.bag.defs.size) defs = [...ctx.bag.defs];
+        for (const name of ctx.bag.defs) outer.add(name);
+        ctx.bag.defs = outer;
         t = body || kids ? `${rule.selectorText}{${body}${kids}}` : '';
-        if (ctx.tally.miss + ctx.tally.lossy + ctx.waiting.size !== before || t.includes('url(')) return t;
+        if (ctx.tally.miss + ctx.tally.lossy + ctx.waiting.size !== before) return t;
       }
       if (ruleCache.size > 60000) ruleCache.clear();
-      ruleCache.set(key, t);
+      ruleCache.set(key, { t, defs });
       return t;
     }
     if (rule instanceof CSSMediaRule) return PRINT_ONLY.test(rule.media.mediaText) ? '' : wrap(`@media ${rule.media.mediaText}`, rule, ctx);
@@ -327,7 +343,7 @@
       })
       .finally(() => {
         pendingCopies--;
-        for (const e of entries.values()) if (e.waiting && e.waiting.has(href)) e.sig = null;
+        for (const e of entries.values()) if (e.waiting && e.waiting.has(href)) redo(e, 'copy arrived');
         scheduleAll();
       });
   }
@@ -438,7 +454,8 @@
     try {
       buildNow(e, src);
     } finally {
-      builds.push({ sheet: (src.href || (src.ownerNode ? `<${src.ownerNode.localName}>` : 'constructed')).slice(-60), ms: +(performance.now() - t0).toFixed(1), out: e.override ? e.override.cssRules.length : 0, waiting: !!e.waiting });
+      builds.push({ sheet: (src.href || (src.ownerNode ? `<${src.ownerNode.localName}>` : 'constructed')).slice(-60), ms: +(performance.now() - t0).toFixed(1), out: e.override ? e.override.cssRules.length : 0, waiting: !!e.waiting, why: e.why || 'sheet changed' });
+      e.why = null;
       if (builds.length > 200) builds.splice(0, 100);
     }
   }
@@ -450,10 +467,10 @@
     if (src.disabled) return;
     const media = src.media.mediaText;
     if (PRINT_ONLY.test(media)) return;
-    const ctx = { theme, baseURL: src.href || document.baseURI, varType, unknown: new Set(), waiting: new Set(), tally: { miss: 0, lossy: 0 }, selector: null, noCopies, families, onFamily, copies: !copiesOff,
+    const ctx = { theme, baseURL: src.href || document.baseURI, varType, unknown: new Set(), waiting: new Set(), tally: { miss: 0, lossy: 0 }, selector: null, noCopies, families, onFamily, copies: !copiesOff, bag: { defs: new Set() },
       // a background image was still being looked at: redo this sheet once the answer is in
       onLate: () => {
-        e.sig = null;
+        redo(e, 'image judged');
         lateSync();
       } };
     // (unknown, waiting and tally are shared by reference with the contexts derived from this one)
@@ -477,6 +494,7 @@
     }
     if (text && media && media !== 'all') text = `@media ${media}{${text}}`;
     if (ctx.unknown.size) e.unknown = ctx.unknown;
+    e.defs = ctx.bag.defs.size ? ctx.bag.defs : null;
     e.waiting = ctx.waiting.size ? ctx.waiting : null;
     e.override = text ? sheetFor(text) : null;
   }
@@ -492,7 +510,7 @@
     let changed = false;
     for (const src of sources) {
       let e = entries.get(src);
-      if (!e) entries.set(src, (e = { sig: null, override: null, unknown: null, waiting: null }));
+      if (!e) entries.set(src, (e = { sig: null, override: null, unknown: null, waiting: null, defs: null, why: 'new sheet' }));
       const sig = signature(src);
       if (sig !== e.sig) {
         e.sig = sig;
@@ -522,18 +540,18 @@
         const v = cs ? cs.getPropertyValue(n).trim() : '';
         if (v) noteDef(n, v);
       }
-      let redo = false;
+      let again = false;
       for (const e of entries.values()) {
         if (!e.unknown) continue;
         for (const n of e.unknown) {
           if (varType(n) !== undefined) {
-            e.sig = null;
-            redo = true;
+            redo(e, 'variable typed');
+            again = true;
             break;
           }
         }
       }
-      if (!redo) return;
+      if (!again) return;
       for (const s of scopes.all()) syncScope(s);
     }
   }
@@ -554,10 +572,23 @@
     const list = [...dirty];
     dirty.clear();
     for (const s of list) syncScope(s);
-    for (let pass = 0; familyGrew && pass < 3; pass++) {
-      familyGrew = false;
-      invalidateAll();
+    // A property that gained a kind of converted copy: every earlier declaration of it now has
+    // to speak for that kind too. Redo just the rules and sheets that declare it.
+    for (let pass = 0; grew.size && pass < 3; pass++) {
+      const names = new Set(grew);
+      grew.clear();
+      for (const [key, v] of ruleCache) if (v.defs && v.defs.some((name) => names.has(name))) ruleCache.delete(key);
+      for (const e of entries.values()) {
+        if (!e.defs) continue;
+        for (const name of e.defs) {
+          if (names.has(name)) {
+            redo(e, 'copies grew');
+            break;
+          }
+        }
+      }
       for (const s of scopes.all()) syncScope(s);
+      D.inline.reconsider();
     }
     settleUnknown();
     prune();
@@ -582,7 +613,7 @@
     lateTimer = setTimeout(() => {
       lateTimer = 0;
       scheduleAll();
-    }, 120);
+    }, 300);
   }
 
   const provider = (scope) => {
@@ -678,7 +709,7 @@
       let woke = false;
       for (const e of entries.values()) {
         if (e.unknown && e.unknown.has(name)) {
-          e.sig = null;
+          redo(e, 'variable set inline');
           woke = true;
         }
       }
