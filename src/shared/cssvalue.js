@@ -148,6 +148,26 @@
   const varName = (k) => (k.name === 'var' ? /^var\(\s*(--[^\s,)]+)/i.exec(k.s)?.[1] : undefined);
   const isImage = (k) => k.t === 'fn' && (k.name === 'url' || IMAGE_FNS.has(k.name));
 
+  // "Space toggles": var(--on, A) var(--off, B), where one of the two variables is empty and the
+  // other invalid, so exactly one fallback survives. It is what lightningcss writes for
+  // light-dark(). When every fallback is a single color the whole thing is a color; this
+  // returns those tokens with where each color sits, or null.
+  function toggleColors(tokens) {
+    const parts = solid(tokens);
+    if (parts.length < 2) return null;
+    const found = [];
+    for (const k of parts) {
+      if (k.name !== 'var') return null;
+      const comma = k.s.indexOf(',');
+      if (comma < 0) return null;
+      const fallback = k.s.slice(comma + 1, -1);
+      const inner = solid(scan(fallback));
+      if (inner.length !== 1 || !(isColorLiteral(inner[0]) || /^(?:transparent|currentcolor)$/i.test(inner[0].s))) return null;
+      found.push({ k, head: k.s.slice(0, comma + 1), pad: /^\s*/.exec(fallback)[0], color: inner[0].s });
+    }
+    return found;
+  }
+
   // A relative url() means different things in different stylesheets, and one held in a custom
   // property is resolved where the property is *used*: read through var() from a stylesheet of
   // ours it would point somewhere else than it does for the page. So values that may contain
@@ -270,29 +290,32 @@
   function seqVar(kind, k, ctx, depth, guard) {
     const name = varName(k);
     if (!name || !SAFE_NAME.test(name) || name.startsWith('--dimsum-')) return k.s;
-    if (NO_COLOR_INSIDE.test(name)) return k.s;
-    const shape = shapeFor(k, ctx);
     const comma = k.s.indexOf(',');
+    // the variable as it is, with what it falls back on converted in place
+    const own = () => {
+      if (comma < 0 || depth > 4) return k.s;
+      const text = k.s.slice(comma + 1, -1);
+      const fallback = walk(scan(text), kind, ctx, false, true, depth + 1, guard);
+      return fallback.changed ? `${k.s.slice(0, comma + 1)}${/^\s*/.exec(text)[0]}${fallback.text.trim()})` : k.s;
+    };
+    if (NO_COLOR_INSIDE.test(name)) return own();
+    const shape = shapeFor(k, ctx);
     // (asked for by callers whose output is a whole value: there the variable has to be one
     // whose every definition has been seen, or one that names its own fallback)
     if (guard && (shape ? shape.relurl || shape.open : comma < 0)) {
       guard.unsafe = true;
       return k.s;
     }
-    if (ctx.copies === false || depth > 4 || (shape && shape.plain)) return k.s;
+    // no copy to read: it holds no color itself (a toggle, a length...), or copies are off
+    if (ctx.copies === false || depth > 4 || (shape && shape.plain)) return own();
     if (ctx.noCopies && ctx.noCopies.has(name)) {
       // a registered property that does not inherit: its copy must not inherit either
-      if (!ctx.isolate) return k.s;
+      if (!ctx.isolate) return own();
       ctx.isolate(name);
-    }
-    let own = k.s;
-    if (comma > 0) {
-      const fallback = walk(scan(k.s.slice(comma + 1, -1)), kind, ctx, false, true, depth + 1, guard);
-      if (fallback.changed) own = `${k.s.slice(0, comma + 1)} ${fallback.text.trim()})`;
     }
     if (ctx.want) ctx.want(name, 's');
     if (ctx.touched) ctx.touched.n++;
-    return `var(${copyName(kind, name, 's')}, ${own})`;
+    return `var(${copyName(kind, name, 's')}, ${own()})`;
   }
   // The same for a variable that is a whole value by itself (border: var(--hairline)).
   // null when it cannot be read safely.
@@ -326,6 +349,17 @@
         if (t !== base) out = `rgb(${Math.round(t[0])} ${Math.round(t[1])} ${Math.round(t[2])} / ${m[3]})`;
       } else if (parts.length === 1 && isSubst(parts[0])) {
         out = useVar(kind, parts[0], ctx);
+      } else if (parts.length > 1 && toggleColors(parts)) {
+        // each side converted where it stands
+        const sides = toggleColors(parts);
+        out = '';
+        let at = 0;
+        for (const side of sides) {
+          const start = s.indexOf(side.k.s, at);
+          out += `${s.slice(at, start)}${side.head}${side.pad}${convertColor(kind, side.color, ctx)})`;
+          at = start + side.k.s.length;
+        }
+        out += s.slice(at);
       } else if (comp && hasCopy(comp[2], ctx) && (!comp[3] || !scan(comp[3]).some((k) => k.t === 'sep' && k.s === ','))) {
         // hsl(var(--x)) or rgba(var(--x), a): components in a variable
         const fn = comp[1].toLowerCase();
@@ -742,8 +776,9 @@
   function classify(value) {
     const v = value.trim();
     if (!v) return 'other';
-    const parts = solid(scan(v));
-    if (parts.length !== 1) return 'other';
+    const tokens = scan(v);
+    const parts = solid(tokens);
+    if (parts.length !== 1) return parts.length > 1 && v.includes('var(') && toggleColors(tokens) ? 'color' : 'other';
     const k = parts[0];
     if (k.name === 'var') {
       const name = varName(k);

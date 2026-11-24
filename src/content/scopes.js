@@ -202,6 +202,7 @@
     createSheet,
     withoutUs,
     isOurs: (sheet) => ours.has(sheet),
+    rootOf, // an element's shadow root, open or closed, or null
     isRunning: () => running,
     addProvider: (fn) => void (providers.includes(fn) || providers.push(fn)),
     onScope: (cb) => void scopeListeners.push(cb),

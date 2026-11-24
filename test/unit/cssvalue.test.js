@@ -600,3 +600,33 @@ test('--a: var(--b), where --b holds a stretch of a value: the copy of --a reads
   const v4 = decl(cssvalue.variants('--mine2', 'var(--stops, to right, #fff 0%, #fff 100%)', t.ctx));
   assert.equal(v4['--dimsum-bs-mine2'], `var(--dimsum-bs-stops, var(--stops, to right, ${SURFACE} 0%, ${SURFACE} 100%))`);
 });
+
+// ---- "space toggles": var(--on, A) var(--off, B), of which exactly one survives ----------------------
+// (what lightningcss writes for light-dark(); one of the two variables is empty, the other invalid)
+
+const TOGGLE = 'var(--lightningcss-light,#fff)var(--lightningcss-dark,#141413)';
+
+test('a pair of toggles with a color each is a color', () => {
+  assert.equal(cssvalue.classify(TOGGLE), 'color');
+  assert.equal(cssvalue.shapeOf(TOGGLE), 'color');
+  assert.equal(cssvalue.classify('var(--lightningcss-light, #fff) var(--lightningcss-dark, 4px)'), 'other', 'not when one of them holds something else');
+  assert.equal(cssvalue.classify('var(--a, #fff) var(--b)'), 'other', 'nor when one has nothing to fall back on');
+});
+
+test('each side of a toggle is converted where it stands', () => {
+  assert.equal(rw('background-color', TOGGLE), `var(--lightningcss-light,${SURFACE})var(--lightningcss-dark,#141413)`);
+  assert.equal(rw('color', 'var(--lightningcss-light, #000) var(--lightningcss-dark, #fff)'), `var(--lightningcss-light, ${INK}) var(--lightningcss-dark, #fff)`);
+  assert.equal(rw('color', 'var(--lightningcss-light, #fff) var(--lightningcss-dark, #fff)'), null, 'nothing to change');
+  const out = decl(cssvalue.variants('--surface', TOGGLE, loose({ families: new Map() })));
+  assert.equal(out['--dimsum-b-surface'], `var(--lightningcss-light,${SURFACE})var(--lightningcss-dark,#141413)`);
+  assert.equal(out['--dimsum-f-surface'], `var(--lightningcss-light,#fff)var(--lightningcss-dark,${color.format(color.transform('fg', color.parse('#141413'), theme))})`);
+});
+
+test('a toggle holding something longer has its fallbacks converted too, though the toggle variables hold no color themselves', () => {
+  shapes['--lightningcss-light'] = { color: false, image: false, compound: false, relurl: false, open: false, plain: true };
+  shapes['--lightningcss-dark'] = { color: false, image: false, compound: false, relurl: false, open: false, plain: true };
+  const t = seq();
+  t.ctx.want('--ring', 's');
+  const out = decl(cssvalue.variants('--ring', 'var(--lightningcss-light, 0 0 0 1px #ffffff) var(--lightningcss-dark, 0 0 0 1px #000000)', t.ctx));
+  assert.equal(out['--dimsum-es-ring'], `var(--lightningcss-light, 0 0 0 1px ${EDGE}) var(--lightningcss-dark, 0 0 0 1px #000000)`);
+});

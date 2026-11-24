@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>light-dark(), the way lightningcss writes it for older browsers</title>
+<style>
+  /* one of the two is empty, the other invalid: exactly one fallback survives */
+  :root { --lightningcss-light: initial; --lightningcss-dark: ; color-scheme: light; }
+  :root {
+    --surface: var(--lightningcss-light,#fff)var(--lightningcss-dark,#141413);
+    --ink: var(--lightningcss-light,#1b1b1b)var(--lightningcss-dark,#ececec);
+    --line: var(--lightningcss-light,#d9d9d9)var(--lightningcss-dark,#3a3a3a);
+    --ring: var(--lightningcss-light, 0 0 0 4px #ffffff) var(--lightningcss-dark, 0 0 0 4px #000000);
+  }
+  body { margin: 16px; background: var(--surface); color: var(--ink); }
+  .card { background: var(--surface); border: 1px solid var(--line); padding: 12px; margin: 10px 0; }
+  .direct { background-color: var(--lightningcss-light,#f4f4f4)var(--lightningcss-dark,#222); color: var(--lightningcss-light,#111)var(--lightningcss-dark,#eee); padding: 12px; }
+  .ringed { box-shadow: var(--ring); padding: 12px; margin: 14px 4px; }
+</style>
+</head>
+<body>
+<div class="card" id="card">colors that come out of a toggle variable</div>
+<div class="direct" id="direct">a toggle written straight into the declaration</div>
+<div class="ringed" id="ringed">a whole shadow in a toggle</div>
+</body>
+</html>

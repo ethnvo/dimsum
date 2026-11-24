@@ -272,3 +272,14 @@ test('a whole border or a whole background kept in one variable is converted', a
   assert.match(await style(page, '#panel', 'background-image'), /^url\("data:image\/gif/);
   await page.close();
 });
+
+test('colors written as light/dark toggles (lightningcss) are converted like any other color', async () => {
+  const page = await open('toggles', 'toggles.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  await untilColor(page, '#card', 'background-color', SURFACE);
+  await untilColor(page, '#card', 'border-top-color', (c) => c && luminance(c) < 0.1, { message: 'the border to go dark' });
+  assert.ok(luminance(await colorOf(page, '#card', 'color')) > 0.5, 'text is light');
+  await untilColor(page, '#direct', 'background-color', (c) => c && luminance(c) < 0.05);
+  assert.ok(luminance(await colorOf(page, '#direct', 'color')) > 0.5);
+  await page.close();
+});

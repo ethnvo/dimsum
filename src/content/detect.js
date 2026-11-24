@@ -44,10 +44,37 @@
     return dark && (!light || prefersDark) ? 0.18 : 1;
   }
 
+  // The element above `n`, shadow boundaries included.
+  const above = (n) => n.parentElement || (n.parentNode && n.parentNode.host) || null;
+
+  // Everything painted at a point of the window, topmost first. The document only answers
+  // down to shadow hosts; what is drawn inside them is asked of each shadow root in turn
+  // (whole apps live in there: a dark page background says little about those).
+  function stackAt(x, y) {
+    const out = [];
+    const add = (root, depth) => {
+      let els;
+      try {
+        els = root.elementsFromPoint(x, y);
+      } catch {
+        return;
+      }
+      for (const el of els) {
+        if (out.length > 80) return;
+        if (el.getRootNode() !== root) continue; // (a shadow root also answers with what lies outside it)
+        const inner = depth < 5 ? D.scopes.rootOf(el) : null;
+        if (inner) add(inner, depth + 1);
+        out.push(el);
+      }
+    };
+    add(document, 0);
+    return out;
+  }
+
   // How see-through an element is as a whole: its own opacity times its ancestors'.
   function opacityOf(el, memo) {
     let o = 1;
-    for (let n = el; n && n.nodeType === 1 && o > 0.05; n = n.parentElement) {
+    for (let n = el; n && n.nodeType === 1 && o > 0.05; n = above(n)) {
       let own = memo.get(n);
       if (own === undefined) {
         own = parseFloat(getComputedStyle(n).opacity);
@@ -112,12 +139,16 @@
       for (let el = parent.firstElementChild; el; el = el.nextElementSibling) {
         if (++visits > MAX_VISITS || boxes.length >= MAX_BOXES) return;
         const r = el.getBoundingClientRect();
-        if (r.width >= BOX_W && r.height >= BOX_H) {
+        const big = r.width >= BOX_W && r.height >= BOX_H;
+        if (big) {
           boxes.push({ el, r, clip: undefined, shown: undefined });
           if (el.firstElementChild && !MEDIA.has(el.localName)) walk(el);
         } else if ((!r.width || !r.height) && el.firstElementChild && getComputedStyle(el).display !== 'none') {
           walk(el); // no box of its own, but its children may be laid out elsewhere
         }
+        // what a web component draws lives in its shadow root, whatever size the host itself is
+        const inner = (big || el.localName.includes('-')) && !MEDIA.has(el.localName) ? D.scopes.rootOf(el) : null;
+        if (inner && inner.firstElementChild) walk(inner);
       }
     };
     walk(document.body);
@@ -130,7 +161,7 @@
     if (!el || el === document.body || el === document.documentElement) return null;
     let clip = memo.get(el);
     if (clip !== undefined) return clip;
-    clip = clipOf(el.parentElement, memo);
+    clip = clipOf(above(el), memo);
     const cs = getComputedStyle(el);
     const x = cs.overflowX !== 'visible';
     const y = cs.overflowY !== 'visible';
@@ -177,7 +208,7 @@
             if (x < r.left || x >= r.right || y < r.top || y >= r.bottom) continue;
             if (box.shown === undefined) {
               box.shown = box.el.checkVisibility({ visibilityProperty: true, opacityProperty: true });
-              box.clip = box.shown ? clipOf(box.el.parentElement, clips) : null;
+              box.clip = box.shown ? clipOf(above(box.el), clips) : null;
             }
             if (!box.shown) continue;
             const c = box.clip;
@@ -242,7 +273,7 @@
     if (body && w >= 40 && h >= 40) {
       for (const fx of [0.12, 0.37, 0.63, 0.88]) {
         for (const fy of [0.1, 0.35, 0.6, 0.85]) {
-          const els = document.elementsFromPoint(w * fx, h * fy);
+          const els = stackAt(w * fx, h * fy);
           const note = { el: null };
           let L = backgroundUnder(els, behind, memo, note);
           if (L === null) {

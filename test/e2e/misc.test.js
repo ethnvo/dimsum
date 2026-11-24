@@ -411,3 +411,11 @@ test('a page that keeps switching between dark and light screens ends up darkene
   assert.equal(await colorOf(page, '#stage', 'background-color'), SURFACE);
   await page.close();
 });
+
+test('a light page drawn inside web components is seen as light, whatever the page behind them says', async () => {
+  const page = await open('shadowlight', 'shadow-light.html');
+  await waitFor(async () => (await state(browser, 'shadowlight.localhost'))?.active, { message: 'the page to be converted' });
+  await waitFor(() => page.evaluate(() => getComputedStyle(document.querySelector('x-app').shadowRoot.getElementById('panel')).backgroundColor === 'rgb(23, 23, 23)'), { message: 'the panel in the open shadow root to go dark' });
+  await waitFor(() => page.evaluate(() => getComputedStyle(window.closedRoot.getElementById('panel2')).backgroundColor === 'rgb(23, 23, 23)'), { message: 'the panel in the closed shadow root to go dark' });
+  await page.close();
+});

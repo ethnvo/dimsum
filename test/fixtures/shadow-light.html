@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>A light app drawn inside a web component, on a dark page background</title>
+<style>
+  html { background: #3d3527; }
+  body { margin: 0; color: #eee; }
+</style>
+</head>
+<body>
+<x-app></x-app>
+<x-closed></x-closed>
+<script>
+  // everything the visitor sees is inside shadow roots: one open, one closed
+  const css = '<style>.panel { background: #ffffff; color: #1a1a1a; min-height: 60vh; padding: 30px; } .cta { background: #f0f0f0; color: #111; }</style>';
+  customElements.define('x-app', class extends HTMLElement {
+    constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = css + '<div class="panel" id="panel"><h1>A light panel</h1><button class="cta" id="cta">Go</button></div>'; }
+  });
+  customElements.define('x-closed', class extends HTMLElement {
+    constructor() { super(); window.closedRoot = this.attachShadow({ mode: 'closed' }); window.closedRoot.innerHTML = css + '<div class="panel" id="panel2">More of it, behind a closed door</div>'; }
+  });
+</script>
+</body>
+</html>
