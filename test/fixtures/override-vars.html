@@ -15,6 +15,9 @@
     /* a card takes its background from an override that no stylesheet ever defines */
     .card { --c-bg: var(--card-background-color); border: 1px solid #ddd; }
   }
+  /* the same idea with a default: the override if there is one, else this */
+  .footer { --footer-bg: var(--footer-bg-override, #f2f2f2); --footer-ink: var(--footer-ink-override, #616161); }
+  .footer { background: var(--footer-bg); color: var(--footer-ink); }
 </style>
 </head>
 <body>
@@ -22,7 +25,10 @@
 <div class="container" id="bare">A container that sets nothing: see-through</div>
 <div class="container card" id="late">A card whose background is only set by script</div>
 <div class="container card" id="shot" style="background-size: 30px 30px">A card that is given a whole background, picture and all, by script</div>
+<div class="footer" id="footer">A footer in its default colors: gray words on light gray</div>
 <script>
+  // ?own: one more footer, whose override somebody did set (on any other page nobody defines it)
+  if (new URLSearchParams(location.search).has('own')) document.body.insertAdjacentHTML('beforeend', '<div class="footer" id="footer-own" style="--footer-bg-override: #003366; --footer-ink-override: #ffffff">A footer somebody gave a navy background</div>');
   window.setLater = () => {
     document.getElementById('late').style.setProperty('--c-bg', 'var(--color-background-base)');
     document.getElementById('shot').style.setProperty('--card-background-color', 'url(/gen/photo-dark.png?shot) #ffffff');

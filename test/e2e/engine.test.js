@@ -409,3 +409,17 @@ test('background: var(--x) is converted even when one definition of --x points a
   assert.equal(await style(page, '#shot', 'background-size'), '30px 30px', 'and nothing else about the background is touched');
   await page.close();
 });
+
+test('...and when the override comes with a default, the default is what gets converted', async () => {
+  const page = await open('overridedefault', 'override-vars.html');
+  await untilColor(page, 'body', 'background-color', (c) => c && luminance(c) < 0.05);
+  await untilColor(page, '#footer', 'background-color', (c) => c && luminance(c) < 0.05, { message: 'the light gray footer to go dark' });
+  assert.ok(luminance(await colorOf(page, '#footer', 'color')) > 0.3, 'its words are light');
+  await page.close();
+  // where somebody did set the override, that is the color (a dark navy is fine as it is)
+  const own = await open('overrideown', 'override-vars.html?own');
+  await untilColor(own, '#footer', 'background-color', (c) => c && luminance(c) < 0.05);
+  const [r, , b] = (await colorOf(own, '#footer-own', 'background-color')).match(/\d+/g).map(Number);
+  assert.ok(b > r + 40 && b < 160, `still navy: ${await colorOf(own, '#footer-own', 'background-color')}`);
+  await own.close();
+});

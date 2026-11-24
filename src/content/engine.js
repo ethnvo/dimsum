@@ -137,9 +137,13 @@
   function noteDef(name, value) {
     let info = classMemo.get(value);
     if (info === undefined) {
-      info = { shape: cssvalue.shapeOf(value), relurl: value.includes('(') ? cssvalue.urlLevel(value) : 0, refs: null, hard: false, guarded: false };
-      // --a: var(--b, something): should --b not exist, --a holds the something
-      if (typeof info.shape === 'object') info.guarded = value.includes(',');
+      info = { shape: cssvalue.shapeOf(value), relurl: value.includes('(') ? cssvalue.urlLevel(value) : 0, refs: null, hard: false, fallback: null };
+      // --a: var(--b, something): where --b does not exist, --a holds the something
+      if (typeof info.shape === 'object') {
+        const v = cssvalue.uncomment(value).trim();
+        const comma = v.indexOf(',');
+        if (comma > 0) info.fallback = v.slice(comma + 1, v.lastIndexOf(')'));
+      }
       if (info.shape === 'compound') {
         info.hard = !cssvalue.isClean(value); // which part is the color cannot be told without knowing a variable
         if (value.includes('var(')) info.refs = [...new Set([...value.matchAll(/var\(\s*(--[^\s,)]+)/g)].map((m) => m[1]))];
@@ -150,7 +154,7 @@
     let r = registry.get(name);
     let news = false; // learned something about what this variable holds
     if (!r) {
-      registry.set(name, (r = { color: false, other: false, image: false, compound: false, hard: false, relurl: 0, aliases: null, guarded: null, refs: null }));
+      registry.set(name, (r = { color: false, other: false, image: false, compound: false, hard: false, relurl: 0, aliases: null, refs: null }));
       news = true;
     }
     const mention = (other) => {
@@ -166,10 +170,6 @@
       if (!r.aliases || !r.aliases.has(shape.alias)) {
         (r.aliases ||= new Set()).add(shape.alias);
         mention(shape.alias);
-      }
-      if (info.guarded && !(r.guarded && r.guarded.has(shape.alias))) {
-        (r.guarded ||= new Set()).add(shape.alias);
-        news = true;
       }
     } else {
       if (!r.other) news = r.other = true;
@@ -196,6 +196,8 @@
       reshaped.add(name);
       scheduleAll();
     }
+    // (what it falls back on is one more thing it can hold - looked at like any definition)
+    if (info.fallback !== null) noteDef(name, info.fallback);
   }
   // Is `name`, or anything defined in terms of it, one of the variables a shorthand was split around?
   function reachesLoose(name, depth) {
@@ -247,11 +249,11 @@
         if (!s) {
           // Defined nowhere: then it is invalid, and what it stands in for with it - it adds
           // nothing to what this variable can hold. (An override knob nobody turns is the
-          // commonest thing there is: --bg: var(--card-bg).) Should it be defined later, the
-          // rules leaning on it are written again. Two exceptions: it came with a fallback,
-          // which is then what the variable holds (and nobody has looked inside that); or a
-          // stylesheet could not be seen at all, and may be hiding anything.
-          if (copiesOff || (r.guarded && r.guarded.has(a))) out.open = true;
+          // commonest thing there is: --bg: var(--card-bg), or with a default,
+          // --bg: var(--card-bg, #fff) - and the default has been noted as a definition of
+          // its own.) Should it be defined later, the rules leaning on it are written again.
+          // Only where a stylesheet could not be seen at all may it be hiding anything.
+          if (copiesOff) out.open = true;
           continue;
         }
         out.color ||= s.color;
