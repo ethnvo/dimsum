@@ -8,7 +8,7 @@
   const { color, cssvalue, scopes } = D;
   const { PROPS } = cssvalue;
 
-  const QUICK = /color|background|border|outline|shadow|fill|stroke|decoration|column-rule|--/i;
+  const QUICK = /color|background|border|outline|shadow|fill|stroke|decoration|column-rule|blend-mode|--/i;
   const ATTRS = ['style', 'bgcolor', 'background', 'text', 'link', 'vlink', 'alink', 'color', 'fill', 'stroke'];
   const TAKES_BACKGROUND = new Set(['body', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th']);
   const SELECTOR = ATTRS.map((a) => `[${a}]`).join(',');
@@ -99,6 +99,9 @@
         if (c.touched.n) out = parts.map((p) => `${p.prop}:${p.value} !important`).join(';');
       } else if (d.prop === 'color-scheme' && !/dark/i.test(d.value)) {
         out = 'color-scheme:dark !important';
+      } else if (d.prop === 'mix-blend-mode' || d.prop === 'background-blend-mode') {
+        const calm = cssvalue.blend(d.prop, d.value);
+        if (calm) out = `${d.prop}:${calm} !important`;
       }
       const here = cssvalue.attrSelector('style', text, d.start, d.end);
       const paint = inSvg && SVG_PAINT.has(d.prop);

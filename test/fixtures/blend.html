@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Product pictures blended into their tiles</title>
+<style>
+  body { background: #fff; color: #111; margin: 16px; }
+  /* the shop's trick: a white-background photo "multiplied" onto a light gray tile, so the white melts into the tile */
+  .tile { display: inline-block; background: #f3f3f3; padding: 10px; }
+  .tile img { mix-blend-mode: multiply; display: block; }
+  .meta { mix-blend-mode: multiply; background: #f3f3f3; padding: 4px; }
+  .tex { width: 120px; height: 60px; background: #eeeeee url(/gen/photo-sky.png) center / cover; background-blend-mode: multiply; }
+  .glow { mix-blend-mode: screen; }
+</style>
+</head>
+<body>
+<div class="tile"><img id="blended" src="/gen/product-white.png" width="120" height="120" alt=""><div class="meta" id="meta">A navy shirt</div></div>
+<div class="tile"><img id="blended-inline" src="/gen/product-white.png?inline" width="120" height="120" alt="" style="mix-blend-mode: multiply"></div>
+<div class="tex" id="tex"></div>
+<div class="glow" id="glow">left as it is</div>
+</body>
+</html>

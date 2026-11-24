@@ -649,3 +649,14 @@ test('@import statements are taken off the text, whatever their address looks li
     { href: 'https://cdn.example.com/css/d.css', media: '', layer: '', supports: '' },
   ]);
 });
+
+test('blend modes that darken are switched off; others are left alone', () => {
+  assert.equal(cssvalue.blend('mix-blend-mode', 'multiply'), 'normal');
+  assert.equal(cssvalue.blend('mix-blend-mode', 'Darken'), 'normal');
+  assert.equal(cssvalue.blend('mix-blend-mode', 'color-burn'), 'normal');
+  assert.equal(cssvalue.blend('mix-blend-mode', 'screen'), null);
+  assert.equal(cssvalue.blend('mix-blend-mode', 'normal'), null);
+  assert.equal(cssvalue.blend('mix-blend-mode', 'var(--mode)'), null);
+  assert.equal(cssvalue.blend('background-blend-mode', 'multiply, screen'), 'normal, screen');
+  assert.equal(cssvalue.blend('color', 'multiply'), null);
+});

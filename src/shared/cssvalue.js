@@ -809,6 +809,17 @@
     return parts.some(precious) ? 'compound' : 'single';
   }
 
+  // Blend modes that darken: a white-background picture "multiplied" onto a light tile melts
+  // into it - and onto a dark tile (what the tile is once converted) turns black. Returns the
+  // value with those modes switched to normal, or null when there is nothing to change.
+  const DARKENING = /^(?:multiply|darken|color-burn)$/i;
+  function blend(prop, value) {
+    if (prop !== 'mix-blend-mode' && prop !== 'background-blend-mode') return null;
+    const modes = value.split(',').map((m) => m.trim());
+    if (!modes.some((m) => DARKENING.test(m))) return null;
+    return modes.map((m) => (DARKENING.test(m) ? 'normal' : m)).join(', ');
+  }
+
   // Takes the @import statements off a stylesheet's text (a stylesheet built from text cannot
   // have any) and says what they were: { body, imports: [{ href, media, layer, supports }] }.
   // The address may be quoted or not, inside url() or not - and may well have a semicolon in
@@ -837,5 +848,5 @@
   const shorthandsFor = (longhand) => SHORTHANDS_FOR[longhand] || [];
   const isShorthand = (prop) => prop === 'background' || prop === 'text-decoration' || prop === '-webkit-text-stroke' || prop in BORDER_LIKE || COLOR_LISTS.has(prop);
 
-  D.cssvalue = { PROPS, rewrite, shorthand, variants, verbatim, absolutizeUrls, parseDeclarations, attrSelector, classify, shapeOf, hasRelativeUrl, takeImports, shorthandsFor, isShorthand, soleUrl, scan };
+  D.cssvalue = { PROPS, rewrite, shorthand, variants, verbatim, absolutizeUrls, parseDeclarations, attrSelector, classify, shapeOf, hasRelativeUrl, takeImports, blend, shorthandsFor, isShorthand, soleUrl, scan };
 })();

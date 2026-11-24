@@ -9,7 +9,7 @@
   const { cssvalue, scopes } = D;
   const { PROPS } = cssvalue;
 
-  const INTERESTING = /color|background|border|outline|shadow|fill|stroke|column-rule|text-decoration|--/i;
+  const INTERESTING = /color|background|border|outline|shadow|fill|stroke|column-rule|text-decoration|blend-mode|--/i;
   const PRINT_ONLY = /^\s*(only\s+)?print\s*$/i;
   // Always-on rules.
   //  - Text nobody gave a color would come out in the dark scheme's pure white; it gets the
@@ -236,6 +236,11 @@
       }
       if (name === 'color-scheme') {
         if (!/^(only\s+)?dark$/i.test(style.getPropertyValue(name).trim())) out += `color-scheme:dark${prio(style, name)};`;
+        continue;
+      }
+      if (name === 'mix-blend-mode' || name === 'background-blend-mode') {
+        const calm = cssvalue.blend(name, style.getPropertyValue(name));
+        if (calm) out += `${name}:${calm}${prio(style, name)};`;
         continue;
       }
       if (!(name in PROPS)) continue;

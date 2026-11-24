@@ -221,3 +221,18 @@ test('with dark mode off for a site, its images are left alone too', async () =>
   assert.equal(await style(page, '#logo-dark', 'filter'), 'none');
   await page.close();
 });
+
+test('a product picture "multiplied" into its light tile does not turn black when the tile goes dark', async () => {
+  const page = await open('blend', 'blend.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  for (const id of ['#blended', '#blended-inline']) {
+    await untilStyle(page, id, 'mix-blend-mode', 'normal', { message: `${id}: the blending to be taken off` });
+    await untilDimmed(page, id);
+    const shirt = await centerOf(page, id); // navy: rgb(28, 52, 140)
+    assert.ok(shirt[2] > 100, `${id}: the navy shirt is still navy, not ${shirt}`);
+  }
+  assert.equal(await style(page, '#meta', 'mix-blend-mode'), 'normal');
+  assert.equal(await style(page, '#tex', 'background-blend-mode'), 'normal');
+  assert.equal(await style(page, '#glow', 'mix-blend-mode'), 'screen', 'blend modes that do not darken are not ours to touch');
+  await page.close();
+});
