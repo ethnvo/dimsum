@@ -57,6 +57,12 @@ test('thin dark line art on transparency (a formula, a signature) needs lighteni
   assert.equal(judge(48, 24, (x, y) => (y === 12 || x === 24 ? [0, 0, 0, 255] : [0, 0, 0, 0])).kind, 'glyph');
 });
 
+test('thin strokes that survive the thumbnail only as soft, half-transparent pixels are still a glyph', () => {
+  // what a wordmark looks like once squeezed to 48x8: no fully opaque pixel left
+  const r = judge(48, 8, (x, y) => ((x + y) % 3 === 0 ? [0, 0, 0, 95] : [0, 0, 0, 0]));
+  assert.equal(r.kind, 'glyph');
+});
+
 test('light or colorful glyphs on transparency are already fine on a dark page', () => {
   assert.equal(judge(48, 24, (x, y) => (box(x, y, 5, 7, 43, 17) ? [250, 250, 250, 255] : [0, 0, 0, 0])).kind, 'none');
   assert.equal(judge(48, 24, (x, y) => (box(x, y, 5, 7, 43, 17) ? [230, 60, 40, 255] : [0, 0, 0, 0])).kind, 'none');

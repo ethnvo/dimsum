@@ -11,7 +11,13 @@
 
   const INTERESTING = /color|background|border|outline|shadow|fill|stroke|column-rule|text-decoration|--/i;
   const PRINT_ONLY = /^\s*(only\s+)?print\s*$/i;
-  const BASE_CSS = ':root{color-scheme:dark !important}';
+  // Always-on rules. The second one is for svg icons that say nothing about color and so
+  // come out in svg's default black: they get the text color, unless the svg has explicitly
+  // painted parts of its own (then it is a picture, and its black marks are meant to be black).
+  const baseCss = (t) =>
+    `:root{color-scheme:dark !important}` +
+    `:where(svg:not([fill]):not(:has([fill]:not([fill="none" i]):not([fill="currentColor" i]):not([fill="transparent" i]),[style*="fill"])))` +
+    `{fill:${D.color.format(D.color.transform('fg', [0, 0, 0, 1], t))}}`;
   const TWIN = '--dimsum-sh-';
 
   let active = false;
@@ -71,11 +77,21 @@
 
   const prio = (style, name) => (style.getPropertyPriority(name) ? ' !important' : '');
 
+  // Icon sets paint an icon by masking a block of background-color with the icon's shape,
+  // often with the shape (mask-image) in one rule and the color plus mask geometry in another.
+  // A gradient mask is something else: a fade on a panel.
+  function isIconMask(style) {
+    const image = style.getPropertyValue('mask-image') || style.getPropertyValue('-webkit-mask-image');
+    if (image) return image.includes('url(');
+    return !!(style.getPropertyValue('mask-size') || style.getPropertyValue('mask-position') || style.getPropertyValue('mask-repeat') || style.getPropertyValue('-webkit-mask-size'));
+  }
+
   function genStyle(style, ctx) {
     let out = '';
     let fromShorthands = ''; // goes first, so longhands the rule set explicitly still win
     let handled = null;
     let clip;
+    let masked;
     for (let i = 0, n = style.length; i < n; i++) {
       const name = style[i];
       if (name.charCodeAt(0) === 45 && name.charCodeAt(1) === 45) {
@@ -106,7 +122,11 @@
         continue;
       }
       let c = ctx;
-      if (name === 'background-image' && value !== 'none') {
+      if (name === 'background-color') {
+        // An element cut out by a mask image is an icon; its background is the ink.
+        if (masked === undefined) masked = isIconMask(style);
+        if (masked) c = Object.create(ctx, { kind: { value: 'fg' } });
+      } else if (name === 'background-image' && value !== 'none') {
         // A gradient clipped to the glyphs is the text color, not a background.
         if (clip === undefined) clip = style.getPropertyValue('background-clip') === 'text' || style.getPropertyValue('-webkit-background-clip') === 'text';
         if (clip) c = Object.create(ctx, { kind: { value: 'fg' } });
@@ -373,7 +393,7 @@
       // a background image was still being looked at: redo this sheet once the answer is in
       onLate: () => {
         e.sig = null;
-        scheduleAll();
+        lateSync();
       } };
     // (unknown, waiting and tally are shared by reference with the contexts derived from this one)
     let text = '';
@@ -485,6 +505,16 @@
   }
   const scheduleAll = () => scopes.all().forEach(schedule);
 
+  // Image answers trickle in one by one; redo the affected sheets once per burst, not per image.
+  let lateTimer = 0;
+  function lateSync() {
+    if (lateTimer) return;
+    lateTimer = setTimeout(() => {
+      lateTimer = 0;
+      scheduleAll();
+    }, 120);
+  }
+
   const provider = (scope) => {
     if (!active) return null;
     const out = [base];
@@ -517,7 +547,8 @@
     theme = nextTheme;
     D.bgimages.setTheme(theme);
     active = true;
-    base ||= scopes.createSheet(BASE_CSS);
+    base ||= scopes.createSheet();
+    base.replaceSync(baseCss(theme));
     for (const s of scopes.all()) dirty.add(s);
     run();
     timer = setInterval(scheduleAll, 1500);
@@ -540,6 +571,7 @@
     theme = nextTheme;
     if (!active || same) return;
     D.bgimages.setTheme(theme);
+    base.replaceSync(baseCss(theme));
     ruleCache = new Map();
     for (const e of entries.values()) e.sig = null;
     for (const s of scopes.all()) dirty.add(s);

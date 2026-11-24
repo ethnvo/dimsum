@@ -71,10 +71,11 @@
   function textOver(img) {
     const r = img.getBoundingClientRect();
     if (r.width < 160 || r.height < 80) return false;
-    // climb past wrappers that hold only the picture, to the block that holds its neighbours too
+    // climb past wrappers that hold only the picture (<picture>, media containers) to the
+    // nearest block that has any text in it
     let box = img.parentElement;
-    for (let hops = 0; box && hops < 6 && box.childElementCount < 2 && !box.textContent.trim(); hops++) box = box.parentElement;
-    if (!box || box === document.body || box === document.documentElement) return false;
+    for (let hops = 0; box && hops < 8 && !box.textContent.trim(); hops++) box = box.parentElement;
+    if (!box) return false;
     const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
     let chars = 0;

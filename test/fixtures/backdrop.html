@@ -18,6 +18,11 @@
   .svg-red { background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%23e03020'%3e%3cpath d='M4 4h8v8H4z'/%3e%3c/svg%3e"); }
   .svg-file { background-image: url(/logo.svg); width: 60px; height: 30px; }
   .never-used { background-image: url(/gen/unused-on-this-page.png); }
+  /* icon systems that paint the icon with background-color and cut its shape with a mask */
+  .mask-icon { width: 24px; height: 24px; background-color: #202122; mask-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath d='M2 2h12v12H2z'/%3e%3c/svg%3e"); mask-size: 100% 100%; }
+  .mask-base { width: 24px; height: 24px; background-color: #202122; mask-size: 100% 100%; mask-repeat: no-repeat; }
+  .mask-shape { mask-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath d='M2 2h12v12H2z'/%3e%3c/svg%3e"); }
+  .mask-fade { width: 60px; height: 24px; background-color: #fff; mask-image: linear-gradient(#000, transparent); }
 </style>
 </head>
 <body>
@@ -35,6 +40,9 @@
   <div class="icon svg-default" id="svg-default"></div>
   <div class="icon svg-red" id="svg-red"></div>
   <div class="icon svg-file" id="svg-file"></div>
+  <div class="mask-icon" id="mask-icon"></div>
+  <div class="mask-base mask-shape" id="mask-split"></div>
+  <div class="mask-fade" id="mask-fade"></div>
   <div id="inline-texture" style="background-image: url(/gen/paper.png?inline); width: 80px; height: 32px">inline</div>
 </div>
 </body>

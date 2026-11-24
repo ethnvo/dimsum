@@ -11,11 +11,13 @@
   const D = (globalThis.Dimsum ||= {});
   const { color } = D;
 
-  const SIDE = 48; // thumbnails are at most SIDE px on their longer side
+  const SIDE = 64; // thumbnails are at most SIDE px on their longer side
 
   function measure(data, w, h) {
     const total = w * h;
-    let opaque = 0, transparent = 0, light = 0, dark = 0, sumL = 0, sumC = 0;
+    // Visible pixels count by how opaque they are: at thumbnail size thin strokes are all
+    // anti-aliasing, and would vanish if only fully opaque pixels counted.
+    let ink = 0, transparent = 0, light = 0, dark = 0, sumL = 0, sumC = 0;
     let edge = 0, edgeLight = 0;
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
@@ -27,33 +29,32 @@
           transparent++;
           continue;
         }
-        if (a < 128) continue; // soft anti-aliased fringe: neither here nor there
+        const k = a / 255;
         const [L, C] = color.toOklch(data[i], data[i + 1], data[i + 2]);
-        opaque++;
-        sumL += L;
-        sumC += C;
-        const isLight = L > 0.92 && C < 0.03;
-        if (isLight) {
-          light++;
-          if (onEdge) edgeLight++;
-        } else if (L < 0.4) dark++;
+        ink += k;
+        sumL += L * k;
+        sumC += C * k;
+        if (L > 0.92 && C < 0.03) {
+          light += k;
+          if (onEdge) edgeLight += k;
+        } else if (L < 0.4) dark += k;
       }
     }
     return {
       total,
-      opaque,
+      ink,
       transparentFrac: total ? transparent / total : 1,
       lightFrac: total ? light / total : 0,
-      darkFrac: opaque ? dark / opaque : 0,
-      meanL: opaque ? sumL / opaque : 0,
-      meanC: opaque ? sumC / opaque : 0,
+      darkFrac: ink ? dark / ink : 0,
+      meanL: ink ? sumL / ink : 0,
+      meanC: ink ? sumC / ink : 0,
       edgeLight: edge ? edgeLight / edge : 0,
     };
   }
 
   function classify(s) {
     const none = { kind: 'none', amount: 0 };
-    if (!s || s.opaque < 8) return none;
+    if (!s || s.ink < 3) return none;
     if (s.transparentFrac >= 0.15) {
       return s.darkFrac >= 0.6 && s.meanL < 0.4 && s.meanC <= 0.08 ? { kind: 'glyph', amount: 1 } : none;
     }

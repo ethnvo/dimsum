@@ -56,6 +56,14 @@ test('dark icons used as CSS backgrounds are flipped to light: sprites, svg file
   await page.close();
 });
 
+test('an icon painted with background-color through a mask is treated as ink, a faded panel is not', async () => {
+  const page = await open();
+  await untilColor(page, '#mask-icon', 'background-color', (c) => c && luminance(c) > 0.5);
+  await untilColor(page, '#mask-split', 'background-color', (c) => c && luminance(c) > 0.5);
+  assert.equal(await colorOf(page, '#mask-fade', 'background-color'), SURFACE);
+  await page.close();
+});
+
 test('colorful icons and ordinary photos used as backgrounds are left alone', async () => {
   const page = await open();
   const reference = await open('backdrop', plain);

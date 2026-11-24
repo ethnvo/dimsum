@@ -81,6 +81,8 @@ export async function serve() {
       body = body.toString().replace(/\{\{(\w+)\}\}/g, (_, host) => `http://${host}.localhost:${port}`);
     }
     const headers = { ...cors };
+    const delay = Number(url.searchParams.get('delay') || 0);
+    if (delay) return void setTimeout(() => send(200, TYPES[ext] || 'application/octet-stream', body, headers), delay);
     if (url.searchParams.has('csp')) headers['content-security-policy'] = "default-src 'self'; style-src 'self'; img-src *";
     send(200, TYPES[ext] || 'application/octet-stream', body, headers);
   });

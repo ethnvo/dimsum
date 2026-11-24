@@ -66,6 +66,16 @@
     idle();
   }
 
+  // The veil comes off once the page's stylesheets are in and converted - not before: a slow
+  // stylesheet (worse, one we must fetch a copy of) would otherwise get a moment of white.
+  // Asked again at every milestone; the timer in showVeil is the backstop.
+  function liftVeil() {
+    if (!veil || document.readyState === 'loading' || linksPending()) return;
+    setTimeout(() => {
+      if (veil && !linksPending()) engine.whenSettled(() => !linksPending() && hideVeil());
+    }, 0); // after the engine has seen the same event and queued its work
+  }
+
   // ---- on / off ------------------------------------------------------------------------------
 
   function idle() {
@@ -127,9 +137,7 @@
       if (document.readyState === 'loading') showVeil();
       engine.start(theme);
       D.inline.start(theme);
-      const done = () => engine.whenSettled(hideVeil);
-      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', done, { once: true });
-      else done();
+      liftVeil();
     }
     syncImages(true);
     report();
@@ -154,6 +162,9 @@
   // Stylesheets still on their way would make any page look white for a moment.
   function cssPending() {
     if (loaded) return false;
+    return linksPending();
+  }
+  function linksPending() {
     for (const l of document.querySelectorAll('link[rel~="stylesheet" i]')) {
       if (!l.sheet && !l.disabled && l.href && !l.media.match(/^\s*print\s*$/i)) return true;
     }
@@ -305,12 +316,21 @@
     early.observe(document, { childList: true, subtree: true });
   }
   document.addEventListener('load', (ev) => {
-    if (!loaded && ev.target && ev.target.nodeName === 'LINK' && !verdict) judge(true);
+    if (!ev.target || ev.target.nodeName !== 'LINK') return;
+    if (!loaded && !verdict) judge(true);
+    liftVeil();
   }, true);
-  document.addEventListener('DOMContentLoaded', () => judge(true), { once: true });
+  document.addEventListener('error', (ev) => {
+    if (ev.target && ev.target.nodeName === 'LINK') liftVeil();
+  }, true);
+  document.addEventListener('DOMContentLoaded', () => {
+    judge(true);
+    liftVeil();
+  }, { once: true });
   const onLoad = () => {
     loaded = true;
     judge(true);
+    liftVeil();
     setTimeout(() => judge(true), 2000); // apps that paint after load
   };
   if (loaded) onLoad();

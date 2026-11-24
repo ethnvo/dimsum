@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Inline SVG</title>
+<style>
+  body { background: #fff; color: #000; margin: 0; }
+  svg { width: 48px; height: 48px; }
+  .current { fill: currentColor; }
+</style>
+</head>
+<body>
+<!-- a plain icon that relies on svg's default black fill -->
+<svg id="plain" viewBox="0 0 24 24"><path d="M0 0h24v24H0z" fill="none"/><path id="plain-shape" d="M4 4h16v16H4z"/></svg>
+<!-- a self-contained picture: white card with default-black marks (think QR code) -->
+<svg id="qr" viewBox="0 0 24 24"><rect width="24" height="24" fill="#fff"/><path id="qr-mark" d="M4 4h6v6H4z"/></svg>
+<!-- the site already said what to do -->
+<svg id="cur" class="current" viewBox="0 0 24 24"><path id="cur-shape" d="M4 4h16v16H4z"/></svg>
+<iframe id="child" src="/light.html" width="300" height="120"></iframe>
+<iframe id="other" src="{{other}}/light.html" width="300" height="120"></iframe>
+</body>
+</html>
