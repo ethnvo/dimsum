@@ -1,5 +1,5 @@
 // Screenshot real sites with the extension loaded, for eyeballing results.
-//   node scripts/shots.js [--scheme=light|dark] [--plain] [--wait=2500] [url ...]
+//   node scripts/shots.js [--scheme=light|dark] [--plain] [--wait=2500] [--scroll=1.6] [url ...]
 // Output goes to .shots/ (gitignored). Headless, throwaway profile, closes when done.
 import { chromium } from 'playwright';
 import fs from 'node:fs';
@@ -40,7 +40,13 @@ try {
       console.log(`${name}: navigation: ${e.message.split('\n')[0]}`);
     }
     await page.waitForTimeout(wait);
-    const file = path.join(out, `${name}${plain ? '.plain' : ''}.${scheme}.png`);
+    // --scroll=1.6: that many window heights down the page before the picture is taken
+    const scroll = Number(opt('scroll', 0));
+    if (scroll) {
+      await page.evaluate((k) => window.scrollTo(0, innerHeight * k), scroll);
+      await page.waitForTimeout(1800);
+    }
+    const file = path.join(out, `${name}${scroll ? `.at${scroll}` : ''}${plain ? '.plain' : ''}.${scheme}.png`);
     await page.screenshot({ path: file });
     let state = null;
     if (sw) {

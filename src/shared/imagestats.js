@@ -111,5 +111,24 @@
     return out === text ? null : out;
   }
 
-  D.imagestats = { measure, classify, fit, lighten, recolorSvg, SIDE };
+  // The filter for pictures with a glaring white background: it dims a pixel by how gray it is.
+  // White, gray and black are multiplied by `white` (so shading stays exactly as it was, the
+  // way brightness() keeps it); the more colorful a pixel, the less it is touched - a green
+  // rug on white keeps its green while the white goes down.
+  //   d = (R-G, G-B, B-R), negatives cut off: its channels add up to max(R,G,B) - min(R,G,B)
+  //   u = min(1, 3 * that)                    0 for grays, 1 from a modest colorfulness on
+  //   out = in * (white + (1 - white) * u)
+  // Returned as a css url() of a data: document, so nothing has to be added to the page.
+  function dimFilter(white) {
+    const w = Math.round(white * 100) / 100;
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg"><filter id="f" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">' +
+      '<feColorMatrix in="SourceGraphic" type="matrix" values="1 -1 0 0 0  0 1 -1 0 0  -1 0 1 0 0  0 0 0 0 1" result="d"/>' +
+      '<feColorMatrix in="d" type="matrix" values="3 3 3 0 0  3 3 3 0 0  3 3 3 0 0  0 0 0 0 1" result="u"/>' +
+      `<feComposite in="SourceGraphic" in2="u" operator="arithmetic" k1="${Math.round((1 - w) * 100) / 100}" k2="${w}" k3="0" k4="0"/>` +
+      '</filter></svg>';
+    return `url("data:image/svg+xml,${encodeURIComponent(svg)}#f")`;
+  }
+
+  D.imagestats = { measure, classify, fit, lighten, recolorSvg, dimFilter, SIDE };
 })();

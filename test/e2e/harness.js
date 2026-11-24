@@ -85,7 +85,12 @@ export async function serve() {
     const headers = { ...cors };
     const delay = Number(url.searchParams.get('delay') || 0);
     if (delay) return void setTimeout(() => send(200, TYPES[ext] || 'application/octet-stream', body, headers), delay);
-    if (url.searchParams.has('csp')) headers['content-security-policy'] = "default-src 'self'; style-src 'self'; img-src *";
+    // "?csp": a strict policy (no data: images). "?csp=data": the same, but data: images allowed.
+    // "?csp=report": nothing enforced, but a strict policy that reports.
+    const csp = url.searchParams.get('csp');
+    if (csp === 'data') headers['content-security-policy'] = "default-src 'self'; style-src 'self'; img-src * data:";
+    else if (csp === 'report') headers['content-security-policy-report-only'] = "default-src 'self'; img-src *";
+    else if (csp !== null) headers['content-security-policy'] = "default-src 'self'; style-src 'self'; img-src *";
     send(200, TYPES[ext] || 'application/octet-stream', body, headers);
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));

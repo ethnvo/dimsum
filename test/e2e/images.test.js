@@ -19,7 +19,15 @@ async function open(host, file, b = browser) {
   await page.goto(server.url(host, file));
   return page;
 }
-const dimmed = (f) => { const m = /^brightness\((0?\.\d+)\)$/.exec(f || ''); return m ? Number(m[1]) : null; };
+// How far an image's whites are taken down (1 = not at all), read from either form of the
+// filter: plain brightness(), or the svg filter that dims grays and keeps colors.
+const viaSvg = (f) => /^url\("data:image\/svg\+xml/.test(f || '');
+const dimmed = (f) => {
+  const m = /^brightness\((0?\.\d+)\)$/.exec(f || '');
+  if (m) return Number(m[1]);
+  const k = viaSvg(f) && /k2="([\d.]+)"/.exec(decodeURIComponent(f));
+  return k ? Number(k[1]) : null;
+};
 const untilDimmed = (page, sel) => untilStyle(page, sel, 'filter', (f) => dimmed(f) !== null && dimmed(f) < 1);
 const untilFlipped = (page, sel) => untilStyle(page, sel, 'filter', (f) => /invert/.test(f || ''));
 async function cornerOf(page, sel) {
@@ -35,10 +43,52 @@ test('an image on a white background is dimmed, and the whiter it is the more', 
   const page = await open('img', 'images.html');
   const product = dimmed(await untilDimmed(page, '#product'));
   const whiteOnWhite = dimmed(await untilDimmed(page, '#wow'));
-  assert.ok(product >= 0.7 && product <= 0.9, `product brightness ${product}`);
+  assert.ok(product >= 0.55 && product <= 0.8, `product whites at ${product}`);
   assert.ok(whiteOnWhite < product, `white-on-white ${whiteOnWhite} should be dimmer than ${product}`);
   const [r, g, b] = await cornerOf(page, '#product');
-  assert.ok(r < 232 && r > 150 && r === g && g === b, `white corner now ${[r, g, b]}`);
+  assert.ok(r < 205 && r > 135 && r === g && g === b, `white corner now ${[r, g, b]}`);
+  await page.close();
+});
+
+test('the white of a product picture is dimmed, the colors of the product are not', async () => {
+  const page = await open('imgcolor', 'images.html');
+  const whites = dimmed(await untilDimmed(page, '#product'));
+  const corner = await cornerOf(page, '#product');
+  assert.ok(Math.abs(corner[0] - 255 * whites) <= 3, `white ${corner} should be about ${Math.round(255 * whites)}`);
+  const shirt = await centerOf(page, '#product'); // navy: rgb(28, 52, 140)
+  for (const [i, want] of [28, 52, 140].entries()) assert.ok(Math.abs(shirt[i] - want) <= 3, `the navy block came out ${shirt}`);
+  await page.close();
+});
+
+test('a white product on a white background keeps its shading', async () => {
+  const page = await open('imgwow', 'images.html');
+  await untilDimmed(page, '#wow');
+  const bg = (await cornerOf(page, '#wow'))[0]; // was 255
+  const product = (await centerOf(page, '#wow'))[0]; // was 236
+  assert.ok(bg < 200, `background ${bg}`);
+  assert.ok(Math.abs(bg / product - 255 / 236) < 0.02, `background ${bg} and product ${product} should keep their ratio`);
+  await page.close();
+});
+
+test('where the page forbids data: images, plain dimming is used and the page hears of no violation', async () => {
+  for (const [how, file] of [['strict header', 'images-csp.html?csp'], ['report-only header', 'images-csp.html?csp=report'], ['meta tag', 'images-meta.html']]) {
+    const page = await open(`imgcsp-${how.split(' ')[0]}`, file);
+    const f = await untilDimmed(page, '#product');
+    assert.match(f, /^brightness\(/, `${how}: ${f.slice(0, 40)}`);
+    await page.waitForTimeout(400);
+    assert.deepEqual(await page.evaluate(() => window.violations), [], how);
+    await page.close();
+  }
+});
+
+test('where the page allows data: images, the color-keeping filter is used, again without a violation', async () => {
+  const page = await open('imgcsp-data', 'images-csp.html?csp=data');
+  const f = await untilDimmed(page, '#product');
+  assert.ok(viaSvg(f), f.slice(0, 40));
+  const shirt = await centerOf(page, '#product');
+  for (const [i, want] of [28, 52, 140].entries()) assert.ok(Math.abs(shirt[i] - want) <= 3, `the navy block came out ${shirt}`);
+  await page.waitForTimeout(400);
+  assert.deepEqual(await page.evaluate(() => window.violations), []);
   await page.close();
 });
 

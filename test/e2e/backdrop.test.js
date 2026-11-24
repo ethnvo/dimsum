@@ -20,7 +20,12 @@ async function open(host = 'backdrop', b = browser) {
   if (b === browser) await untilColor(page, 'body', 'background-color', SURFACE);
   return page;
 }
-const brightness = (f) => Number((/brightness\((0?\.\d+|1)\)/.exec(f || '') || [])[1]);
+// How far a picture's whites are taken down, from either form of filter: plain brightness()
+// (everything dimmed alike), or the svg filter that dims grays and keeps colors.
+const brightness = (f) => {
+  const k = /^url\("data:image\/svg\+xml/.test(f || '') && /k2="([\d.]+)"/.exec(decodeURIComponent(f));
+  return Number(k ? k[1] : (/brightness\((0?\.\d+|1)\)/.exec(f || '') || [])[1]);
+};
 const lum = ([r, g, b]) => luminance(`rgb(${r}, ${g}, ${b})`);
 const untilPixel = (page, sel, ok, message) => waitFor(async () => { const p = await pixelOf(page, sel); return ok(p) ? p : false; }, { message });
 const light = ([r, g, b]) => r > 170 && g > 170 && b > 170;
@@ -30,8 +35,9 @@ test('a bright picture with text laid over it is dimmed much further, so the tex
   const page = await open();
   const hero = brightness(await untilStyle(page, '#hero-img', 'filter', (f) => brightness(f) < 1));
   const alone = brightness(await untilStyle(page, '#plain-img', 'filter', (f) => brightness(f) < 1));
-  assert.ok(alone >= 0.7, `picture on its own: ${alone}`);
-  assert.ok(hero <= 0.5, `picture under text: ${hero}`);
+  assert.ok(alone >= 0.55, `picture on its own: ${alone}`);
+  assert.ok(hero <= 0.4, `picture under text: ${hero}`);
+  assert.match(await style(page, '#hero-img', 'filter'), /^brightness\(/, 'under text every part of the picture has to go dark, colors too');
   const box = await page.locator('#hero-img').boundingBox();
   const behind = lum(await pixel(page, box.x + box.width - 6, box.y + 6)); // white corner of the picture
   const text = luminance(await colorOf(page, '#hero-text', 'color'));
@@ -42,7 +48,7 @@ test('a bright picture with text laid over it is dimmed much further, so the tex
 test('text that brings its own backing (a tooltip, a caption chip) does not get the picture dimmed further', async () => {
   const page = await open();
   const b = brightness(await untilStyle(page, '#chip-img', 'filter', (f) => brightness(f) < 1));
-  assert.ok(b >= 0.7, `picture under a chip: ${b}`);
+  assert.ok(b >= 0.55, `picture under a chip: ${b}`);
   await page.close();
 });
 

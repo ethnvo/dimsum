@@ -31,7 +31,7 @@ test('a page with far more distinct inline colors than it will track stays respo
 test('an image whose address contains control characters does not break the rules of other images', async () => {
   const page = await browser.ctx.newPage();
   await page.goto(server.url('oddsrc', 'images.html'));
-  const dimmed = (f) => /^brightness\(0?\.\d+\)$/.test(f || '');
+  const dimmed = (f) => /^brightness\(0?\.\d+\)$|^url\("data:image\/svg\+xml/.test(f || '');
   await untilStyle(page, '#product', 'filter', dimmed);
   await page.evaluate(() => {
     for (const odd of ['\r', '\f']) {

@@ -1,7 +1,10 @@
-// Images on a dark page. Each <img> that scrolls into view is measured once (a 48px
+// Images on a dark page. Each <img> that scrolls into view is measured once (a small
 // thumbnail, see imagestats.js) and, if it needs it, gets a filter through a rule keyed on
 // its own src attribute - again nothing is written to the element:
-//   img[src="/shirt.png"] { filter: brightness(0.78) !important }
+//   img[src="/shirt.png"] { filter: var(--dimsum-dim-60) !important }
+// A picture with a glaring white background has its whites and grays taken down and its
+// colors left alone (imagestats.dimFilter); where the page's Content-Security-Policy does not
+// allow that filter, or text sits on the picture, plain brightness() is used instead.
 // Works the same whether we darkened the page or the site was dark already.
 (() => {
   const D = (globalThis.Dimsum ||= {});
@@ -14,6 +17,9 @@
 
   let active = false;
   let strength = 0.28;
+  let svgOk; // may the color-keeping svg filter be used on this page? undefined: not known yet
+  let asked = false;
+  const levels = new Map(); // white level (percent) -> the rule defining its filter
   let sheet = null;
   let io = null;
   let pen = null;
@@ -32,9 +38,25 @@
 
   function ruleFor(sel, verdict, underText) {
     if (verdict.kind === 'glare') {
-      // a fully white image loses `strength` of its brightness, a half-white one about 3/4 of that;
-      // one with text laid over it has to go dark enough for (now light) text to read
-      let b = Math.max(0.3, 1 - strength * (0.5 + 0.5 * verdict.amount));
+      // a fully white image is dimmed the most, a half-white one about 3/4 of that
+      const share = 0.5 + 0.5 * verdict.amount;
+      if (svgOk && !underText) {
+        // whites and grays go down to `white`, in steps so that pictures share filters
+        const white = Math.max(25, Math.round((1 - 1.45 * strength * share) * 50) * 2);
+        if (!levels.has(white)) {
+          const def = `:root{--dimsum-dim-${white}:${imagestats.dimFilter(white / 100)}}`;
+          levels.set(white, def);
+          try {
+            sheet.insertRule(def, sheet.cssRules.length);
+          } catch {
+            /* the sheet is rebuilt from `levels` sooner or later */
+          }
+        }
+        return `${sel}{filter:var(--dimsum-dim-${white}) !important}`;
+      }
+      // everything in the picture loses the same share of its brightness; with text laid
+      // over it, enough for (now light) text to read
+      let b = Math.max(0.3, 1 - strength * share);
       if (underText) b = Math.min(b, 0.38);
       return `${sel}{filter:brightness(${+b.toFixed(2)}) !important}`;
     }
@@ -42,7 +64,21 @@
   }
 
   function rebuild() {
-    sheet.replaceSync([...applied.values()].join('\n'));
+    sheet.replaceSync([...levels.values(), ...applied.values()].join('\n'));
+  }
+  function forget() {
+    applied.clear();
+    levels.clear();
+    if (sheet) sheet.replaceSync('');
+  }
+
+  // May data: images be used here? The headers are known to the worker (see csp.js); a policy
+  // in a <meta> tag is in the page.
+  async function askPolicy() {
+    const metas = () => [...document.querySelectorAll('meta[http-equiv="content-security-policy" i]')].map((m) => m.content);
+    if (!D.csp.allowsDataImages(metas())) return false;
+    const fromHeaders = location.protocol === 'file:' ? true : await Promise.race([D.bridge.csp(), new Promise((r) => setTimeout(r, 800, null))]);
+    return fromHeaders === true && D.csp.allowsDataImages(metas());
   }
 
   function apply(img, sel, verdict) {
@@ -53,10 +89,7 @@
     if (verdict.kind === 'glyph' && !(detect.backdropOf(img, D.engine.isActive()) < 0.45)) return;
     const rule = ruleFor(sel, verdict, verdict.kind === 'glare' && textOver(img));
     if (applied.get(sel) === rule) return;
-    if (applied.size >= MAX_RULES) {
-      applied.clear();
-      sheet.replaceSync('');
-    }
+    if (applied.size >= MAX_RULES) forget();
     if (applied.has(sel)) {
       applied.set(sel, rule);
       return rebuild(); // same image, different treatment
@@ -172,7 +205,7 @@
   }
 
   function consider(img) {
-    if (!active || !img.isConnected || !img.complete || !(img.naturalWidth || img.width)) return;
+    if (!active || svgOk === undefined || !img.isConnected || !img.complete || !(img.naturalWidth || img.width)) return;
     const url = img.currentSrc || img.src;
     const sel = url && selectorFor(img);
     if (!sel || Math.max(img.width, img.height) < 10) return;
@@ -236,20 +269,26 @@
     }, { rootMargin: '400px' });
     scopes.all().forEach(scan);
     scopes.applyAll();
+    if (!asked) {
+      // nothing is filtered until it is known which filter may be used (a moment, once per page)
+      asked = true;
+      askPolicy().catch(() => false).then((ok) => {
+        svgOk = ok;
+        reset();
+      });
+    }
   }
 
   function stop() {
     active = false;
-    applied.clear();
-    if (sheet) sheet.replaceSync('');
+    forget();
     scopes.applyAll();
   }
 
   // Forget what was applied and look again: the page's own darkness changed under us.
   function reset() {
     if (!active) return;
-    applied.clear();
-    sheet.replaceSync('');
+    forget();
     scopes.all().forEach(scan);
   }
 

@@ -2,6 +2,9 @@
 //   - text that was readable on the original page and is not any more
 //   - text that ends up near-invisible, whatever it was before
 //   - large surfaces that are still bright after conversion
+//   - what is actually on the screen: every screen is screenshotted, the share of bright
+//     pixels is measured, and the brightest patches are traced back to the elements there
+//     (this also sees what the DOM checks cannot: pictures, frames, canvases, ::before boxes)
 // Every text element is measured twice on the same page: with our stylesheets on, and with
 // them switched off (ours are the adopted sheets with media "screen").
 //
@@ -11,6 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { decodePng } from '../test/e2e/harness.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -139,6 +143,61 @@ function measure() {
   return { texts: texts.length, ours: ours.length, broke, faint, bright };
 }
 
+// Bright patches of a screenshot: the screen is cut into cells, a cell is "bright" when most
+// of its pixels are, and neighbouring bright cells are reported by what sits in their middle.
+const CELL = 40;
+function brightCells(png) {
+  const cells = [];
+  let brightPixels = 0;
+  let pixels = 0;
+  for (let cy = 0; cy + CELL <= png.h; cy += CELL) {
+    for (let cx = 0; cx + CELL <= png.w; cx += CELL) {
+      let n = 0;
+      let total = 0;
+      for (let y = cy; y < cy + CELL; y += 4) {
+        for (let x = cx; x < cx + CELL; x += 4) {
+          const [r, g, b] = png.at(x, y);
+          total++;
+          if (0.2126 * r + 0.7152 * g + 0.0722 * b > 190) n++;
+        }
+      }
+      pixels += total;
+      brightPixels += n;
+      if (n / total > 0.7) cells.push([cx + CELL / 2, cy + CELL / 2]);
+    }
+  }
+  return { cells, share: brightPixels / pixels };
+}
+// Runs in the page: what is at each of those points?
+function whatIsAt(points) {
+  const name = (el) => {
+    const cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/).slice(0, 2).join('.') : '';
+    return `${el.localName}${el.id ? `#${el.id}` : ''}${cls ? `.${cls}` : ''}`;
+  };
+  const MEDIA = new Set(['img', 'video', 'canvas', 'picture', 'iframe', 'embed', 'object', 'svg']);
+  const tally = new Map();
+  for (const [x, y] of points) {
+    let found = null;
+    let why = '';
+    for (const el of document.elementsFromPoint(x, y)) {
+      if (MEDIA.has(el.localName)) { found = el; why = el.localName; break; }
+      const cs = getComputedStyle(el);
+      if (cs.backgroundImage !== 'none') { found = el; why = /url\(/.test(cs.backgroundImage) ? 'bg picture' : 'gradient'; break; }
+      const m = /rgba?\(([^)]+)\)/.exec(cs.backgroundColor);
+      const parts = m ? m[1].split(/[ ,/]+/).map(Number) : null;
+      if (parts && (parts.length < 4 || parts[3] >= 0.5)) { found = el; why = `bg ${parts.slice(0, 3).join(',')}`; break; }
+      for (const pseudo of ['::before', '::after']) {
+        const ps = getComputedStyle(el, pseudo);
+        if (ps.content !== 'none' && (ps.backgroundImage !== 'none' || !/rgba\(.*, 0\)$|transparent/.test(ps.backgroundColor))) { found = el; why = `${pseudo} ${ps.backgroundImage !== 'none' ? 'image' : ps.backgroundColor}`; break; }
+      }
+      if (found) break;
+    }
+    const key = found ? `${why.padEnd(12)} ${name(found)}` : 'nothing (page canvas)';
+    tally.set(key, (tally.get(key) || 0) + 1);
+  }
+  return [...tally].sort((a, b) => b[1] - a[1]).slice(0, 6);
+}
+
 const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dimsum-audit-'));
 const ctx = await chromium.launchPersistentContext(userDir, {
   channel: 'chromium',
@@ -169,12 +228,21 @@ try {
       }, page.url());
       // the top of the page, then two more screens further down
       const parts = [];
+      const glare = [];
+      const patches = new Map();
       for (const screen of [0, 1.6, 3.5]) {
         const scrolled = await page.evaluate((k) => { window.scrollTo(0, innerHeight * k); return scrollY; }, screen);
         if (screen && scrolled < 200) break;
         if (screen) await page.waitForTimeout(900);
         parts.push(await page.evaluate(measure));
+        // what is actually on the screen
+        const shot = brightCells(decodePng(await page.screenshot({ type: 'png' })));
+        glare.push(shot.share);
+        if (shot.cells.length) for (const [what, n] of await page.evaluate(whatIsAt, shot.cells)) patches.set(what, (patches.get(what) || 0) + n);
       }
+      row.glare = glare.length ? glare.reduce((a, b) => a + b, 0) / glare.length : 0;
+      row.worst = glare.length ? Math.max(...glare) : 0;
+      row.patches = [...patches].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([what, n]) => ({ what, cells: n }));
       row.texts = parts.reduce((n, p) => n + p.texts, 0);
       row.ours = parts[0].ours;
       for (const key of ['broke', 'faint', 'bright']) {
@@ -186,7 +254,8 @@ try {
     }
     report.push(row);
     const host = new URL(url).host.replace(/^www\./, '');
-    console.log(`${host.padEnd(30)} ${row.state ? (row.state.active ? `converted ${String(row.state.ms).padStart(4)}ms` : `left alone (${row.state.verdict})`) : 'no state'.padEnd(16)}  texts=${row.texts ?? '-'} broke=${row.broke?.length ?? '-'} faint=${row.faint?.length ?? '-'} bright=${row.bright?.length ?? '-'}${row.error ? `  ERROR ${row.error}` : ''}`);
+    console.log(`${host.padEnd(30)} ${row.state ? (row.state.active ? `converted ${String(row.state.ms).padStart(4)}ms` : `left alone (${row.state.verdict})`) : 'no state'.padEnd(16)}  texts=${String(row.texts ?? '-').padStart(3)} broke=${row.broke?.length ?? '-'} faint=${row.faint?.length ?? '-'} bright=${row.bright?.length ?? '-'}  screen ${row.glare === undefined ? '-' : `${String(Math.round(row.glare * 100)).padStart(2)}% bright (worst ${Math.round(row.worst * 100)}%)`}${row.error ? `  ERROR ${row.error}` : ''}`);
+    if (row.worst > 0.08) for (const p of row.patches || []) console.log(`      glare  ${String(p.cells).padStart(3)} cells  ${p.what.slice(0, 80)}`);
     for (const b of (row.broke || []).slice(0, 4)) console.log(`      broke  ${b.el.slice(0, 44).padEnd(44)} "${b.text}"  ${b.before}  ->  ${b.after}`);
     for (const b of (row.faint || []).slice(0, 3)) console.log(`      faint  ${b.el.slice(0, 44).padEnd(44)} "${b.text}"  ${b.before}  ->  ${b.after}`);
     for (const b of (row.bright || []).slice(0, 3)) console.log(`      bright ${b.el.slice(0, 44).padEnd(44)} ${b.bg}  box ${b.box}`);

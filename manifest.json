@@ -31,7 +31,8 @@
   },
   "permissions": [
     "storage",
-    "tabs"
+    "tabs",
+    "webRequest"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -48,6 +49,7 @@
         "src/shared/color.js",
         "src/shared/cssvalue.js",
         "src/shared/imagestats.js",
+        "src/shared/csp.js",
         "src/shared/settings.js",
         "src/content/bridge.js",
         "src/content/scopes.js",

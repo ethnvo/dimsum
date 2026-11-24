@@ -11,7 +11,11 @@
     }
   }
 
+  const born = location.href.split('#')[0]; // this document's address as it was loaded
+
   D.bridge = {
+    // did the headers this document came with allow data: images? true / false / null (not known)
+    csp: () => send({ type: 'dimsum:csp', url: born }).then((r) => (r && typeof r.data === 'boolean' ? r.data : null)),
     // text of a stylesheet this page cannot read itself (another origin), or null
     fetchCss: (url) => send({ type: 'dimsum:css', url }).then((r) => (r && r.ok ? r.text : null)),
     // pixel statistics for an image this page cannot read itself, or null

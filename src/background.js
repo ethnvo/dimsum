@@ -1,8 +1,8 @@
 // Background worker: fetches things pages cannot read themselves (stylesheets and images on
 // other origins), and keeps the toolbar icon and keyboard shortcut working.
-importScripts('shared/color.js', 'shared/settings.js', 'shared/imagestats.js', 'shared/netguard.js');
+importScripts('shared/color.js', 'shared/settings.js', 'shared/imagestats.js', 'shared/netguard.js', 'shared/csp.js');
 
-const { settings, imagestats, color, netguard } = globalThis.Dimsum;
+const { settings, imagestats, color, netguard, csp } = globalThis.Dimsum;
 const MAX_CSS_BYTES = 4 * 1024 * 1024;
 const cssCache = new Map();
 
@@ -99,8 +99,62 @@ async function flipImage(url, surface, text) {
 // have fetched for it (see netguard.js).
 const allowed = (sender, url) => !!sender.tab && netguard.mayFetch(sender.url || sender.tab.url, url);
 
+// ---- what each document's Content-Security-Policy says about data: images ----------------------
+// A page cannot be asked for its own policy, and trying a data: url where it is forbidden gets
+// the site a violation report. So the headers every document arrives with are read here, and
+// the content script asks before it uses the one thing that needs to know (see csp.js).
+// Kept per tab and frame, in memory and in session storage (this worker comes and goes).
+const policies = new Map(); // "tab:frame" -> { u: document url, d: data: images allowed }
+const policyKey = (tabId, frameId) => `csp:${tabId}:${frameId}`;
+const sansHash = (url) => String(url || '').split('#')[0];
+if (chrome.webRequest) {
+  chrome.webRequest.onHeadersReceived.addListener((details) => {
+    if (details.tabId < 0) return;
+    const headers = [];
+    for (const h of details.responseHeaders || []) {
+      const name = h.name.toLowerCase();
+      // (a report-only policy forbids nothing, but breaking it still sends the site a report)
+      if (name === 'content-security-policy' || name === 'content-security-policy-report-only') headers.push(h.value || '');
+    }
+    const record = { u: sansHash(details.url), d: csp.allowsDataImages(headers) };
+    const key = policyKey(details.tabId, details.frameId);
+    if (policies.size > 2000) policies.clear();
+    policies.set(key, record);
+    chrome.storage.session.set({ [key]: record }).catch(() => {});
+  }, { urls: ['<all_urls>'], types: ['main_frame', 'sub_frame'] }, ['responseHeaders']);
+  chrome.tabs.onRemoved.addListener(async (tabId) => {
+    const prefix = `csp:${tabId}:`;
+    for (const key of policies.keys()) if (key.startsWith(prefix)) policies.delete(key);
+    try {
+      const stale = Object.keys(await chrome.storage.session.get(null)).filter((key) => key.startsWith(prefix));
+      if (stale.length) await chrome.storage.session.remove(stale);
+    } catch {
+      /* nothing to clean */
+    }
+  });
+}
+// true / false as the headers said, null when this document's headers were never seen (it was
+// open before the extension was, came from a service worker, is about:blank...).
+async function dataImagesAllowed(sender, url) {
+  if (!sender.tab) return null;
+  const key = policyKey(sender.tab.id, sender.frameId);
+  let record = policies.get(key);
+  if (!record) {
+    try {
+      record = (await chrome.storage.session.get(key))[key];
+    } catch {
+      /* fall through */
+    }
+  }
+  return record && record.u === sansHash(url) ? record.d : null;
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg.type !== 'string' || !msg.type.startsWith('dimsum:')) return false;
+  if (msg.type === 'dimsum:csp') {
+    dataImagesAllowed(sender, msg.url).then((data) => sendResponse({ data }), () => sendResponse({ data: null }));
+    return true;
+  }
   if (msg.type === 'dimsum:css') {
     if (!allowed(sender, msg.url)) return sendResponse({ ok: false }), false;
     fetchCss(msg.url).then((text) => sendResponse({ ok: true, text }), () => sendResponse({ ok: false }));
