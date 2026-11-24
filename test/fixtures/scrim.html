@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>A light page behind a popup</title>
+<style>
+  body { background: #fff; color: #000; margin: 0; min-height: 100vh; }
+  .scrim { position: fixed; inset: 0; }
+  .translucent { background: rgba(0, 0, 0, 0.6); }
+  .faded { background: rgb(29, 37, 44); opacity: 0.75; }
+  .solid { background: rgb(20, 22, 26); }
+  /* the popup's words sit in its top corner; most of it is empty white */
+  .modal { position: fixed; left: 30%; top: 42%; width: 40%; height: 200px; padding: 30px; background: #fff; color: #000; }
+  .modal p { margin: 0; font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>A perfectly ordinary light page</h1>
+<p>With a consent / survey / sign-up popup in front of it.</p>
+<div class="scrim" id="scrim"></div>
+<div class="modal" id="modal"><p>Do you accept?</p></div>
+<script>
+  // ?kind=translucent | faded | solid
+  document.getElementById('scrim').classList.add(new URLSearchParams(location.search).get('kind') || 'translucent');
+  window.dismiss = () => { document.getElementById('scrim').remove(); document.getElementById('modal').remove(); };
+</script>
+</body>
+</html>

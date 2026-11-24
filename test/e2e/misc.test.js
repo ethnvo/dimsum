@@ -1,6 +1,6 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { serve, launch, waitFor, colorOf, untilColor, decodePng, setStorage, SURFACE, INK } from './harness.js';
+import { serve, launch, waitFor, colorOf, untilColor, decodePng, setStorage, state, SURFACE, INK } from './harness.js';
 
 let server, browser;
 before(async () => {
@@ -195,5 +195,36 @@ test('"never on this site" also removes the note that makes the next visit start
   await waitFor(() => page.evaluate(() => localStorage.getItem('dimsum') === 'l'), { message: 'the note to be written' });
   await setStorage(browser, { [`s:${server.host('nohint')}`]: { mode: 'off' } });
   await waitFor(() => page.evaluate(() => localStorage.getItem('dimsum') === null), { message: 'the note to be removed' });
+  await page.close();
+});
+
+// ---- popups and overlays must not fool the "is this page dark?" check ----------------------------
+
+test('a light page behind a see-through popup backdrop is still seen as light', async () => {
+  for (const kind of ['translucent', 'faded']) {
+    const page = await open(`scrim-${kind}`, `scrim.html?kind=${kind}`);
+    await untilColor(page, 'body', 'background-color', SURFACE, { message: `${kind} backdrop: the page behind it to be converted` });
+    await untilColor(page, '#modal', 'background-color', SURFACE);
+    await page.close();
+  }
+});
+
+test('a light page that was hidden behind a solid dark interstitial is converted once that goes away', { timeout: 40000 }, async () => {
+  const page = await open('scrim-solid', 'scrim.html?kind=solid');
+  await waitFor(async () => (await state(browser, 'scrim-solid.localhost'))?.verdict, { message: 'a first verdict' });
+  await page.waitForTimeout(2500);
+  await page.evaluate(() => window.dismiss());
+  await untilColor(page, 'body', 'background-color', SURFACE, { timeout: 12000 });
+  await page.close();
+});
+
+test('a dark site that briefly shows a full-screen light viewer goes back to being left alone', { timeout: 90000 }, async () => {
+  const page = await open('darkmodal', 'dark-modal.html');
+  await waitFor(async () => (await state(browser, 'darkmodal.localhost'))?.verdict === 'dark', { message: 'the page to be judged dark' });
+  await page.evaluate(() => window.openViewer());
+  await page.waitForTimeout(6000);
+  await page.evaluate(() => window.closeViewer());
+  await untilColor(page, '.cta', 'background-color', WHITE, { timeout: 60000, interval: 500 });
+  assert.equal((await state(browser, 'darkmodal.localhost')).active, false);
   await page.close();
 });

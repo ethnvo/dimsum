@@ -45,6 +45,7 @@
   let lastJudge = -1e9;
   let judgeGap = 1200; // ms between unforced looks while our sheets are on
   let judgePending = false;
+  let lastFlip = -1e9;
   let expected = false; // the site just visibly switched themes: a changed verdict is no surprise
 
   // ---- veil: an instant dark backdrop while the real work catches up ---------------------
@@ -216,8 +217,14 @@
   function conclude(seen, force, borrowed) {
     if (verdict && verdict !== seen) {
       // A change right after the site visibly switched themes is the site's doing, as often as
-      // the user likes. Changes out of nowhere are the detector wavering, and those are capped.
-      if (!expected) flips++;
+      // the user likes. Changes out of nowhere (a popup, or the detector wavering) are capped,
+      // but only if they come thick and fast.
+      const now = performance.now();
+      if (now - lastFlip > 60000) flips = 0;
+      if (!expected) {
+        flips++;
+        lastFlip = now;
+      }
       judgeGap = 1200;
     } else if (!force) {
       judgeGap = Math.min(judgeGap * 2, 30000);
@@ -405,6 +412,12 @@
   if (loaded) onLoad();
   else window.addEventListener('load', onLoad, { once: true });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => configure());
+  // Pages change under us without announcing it: a popup's backdrop goes away, an app paints
+  // its real (dark or light) face after a splash. So keep looking, cheaply: while we are not
+  // styling the page a look costs next to nothing; while we are, judge() rations itself.
+  setInterval(() => {
+    if (document.visibilityState === 'visible' && mode === 'auto' && !judgePending) judge();
+  }, 3000);
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg || !isTop) return false;

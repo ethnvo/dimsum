@@ -39,22 +39,53 @@
     return dark && (!light || prefersDark) ? 0.18 : 1;
   }
 
-  // Lightness of the first opaque background at or under `el`'s position in the stack,
-  // null when something we cannot judge (a photo, a video) covers the point.
-  function backgroundUnder(els) {
-    for (const el of els) {
-      if (MEDIA.has(el.localName)) return null;
-      const cs = getComputedStyle(el);
-      const bg = parseComputed(cs.backgroundColor);
-      if (bg && bg[3] >= 0.5) return lightness(bg);
-      const image = cs.backgroundImage;
-      if (image && image !== 'none') {
-        const stops = [...image.matchAll(/rgba?\([^)]*\)/g)].map((m) => color.parse(m[0])).filter((c) => c && c[3] >= 0.5);
-        if (stops.length) return stops.reduce((sum, c) => sum + lightness(c), 0) / stops.length;
-        if (image.includes('url(')) return null;
+  // How see-through an element is as a whole: its own opacity times its ancestors'.
+  function opacityOf(el, memo) {
+    let o = 1;
+    for (let n = el; n && n.nodeType === 1 && o > 0.05; n = n.parentElement) {
+      let own = memo.get(n);
+      if (own === undefined) {
+        own = parseFloat(getComputedStyle(n).opacity);
+        if (!(own >= 0)) own = 1;
+        memo.set(n, own);
       }
+      o *= own;
     }
-    return undefined; // nothing painted here
+    return o;
+  }
+
+  // The color actually seen at a point, given the stack of elements there (top first):
+  // layers are laid over one another the way the browser does it, so a see-through dark
+  // backdrop over a white page comes out as the gray it looks like, not as "black".
+  // Returns its lightness; null when something we cannot judge (a photo, a video) is in the
+  // way; undefined when nothing at all is painted there.
+  function backgroundUnder(els, behind, memo) {
+    const seen = [0, 0, 0];
+    let through = 1; // how much of what lies underneath still shows
+    const finish = () => lightness([seen[0] + through * behind[0], seen[1] + through * behind[1], seen[2] + through * behind[2]]);
+    for (const el of els) {
+      if (MEDIA.has(el.localName)) return through > 0.5 ? null : finish();
+      const cs = getComputedStyle(el);
+      let c = parseComputed(cs.backgroundColor);
+      let a = c ? c[3] : 0;
+      if (a <= 0.02) {
+        const image = cs.backgroundImage;
+        if (!image || image === 'none') continue;
+        const stops = [...image.matchAll(/rgba?\([^)]*\)/g)].map((m) => color.parse(m[0])).filter((x) => x && x[3] >= 0.5);
+        if (!stops.length) {
+          if (image.includes('url(')) return through > 0.5 ? null : finish();
+          continue;
+        }
+        c = [0, 1, 2].map((i) => stops.reduce((sum, x) => sum + x[i], 0) / stops.length);
+        a = 1;
+      }
+      a *= opacityOf(el, memo);
+      if (a <= 0.02) continue;
+      for (let i = 0; i < 3; i++) seen[i] += through * a * c[i];
+      through *= 1 - a;
+      if (through < 0.06) return finish();
+    }
+    return through === 1 ? undefined : finish();
   }
 
   // Only elements that actually show text tell us anything about the text color.
@@ -74,12 +105,15 @@
     let known = 0;
     const text = [];
     // the body's background fills the whole viewport even where the body box does not reach
+    let behind = canvas < 0.5 ? [18, 18, 18] : [255, 255, 255]; // the browser's canvas color
     let fallback = canvas;
     let painted = 0; // how much of what we look at the page actually paints itself
+    const memo = new Map();
     for (const el of [body, document.documentElement]) {
       if (!el) continue;
       const bg = parseComputed(getComputedStyle(el).backgroundColor);
       if (bg && bg[3] >= 0.5) {
+        behind = bg.slice(0, 3);
         fallback = lightness(bg);
         painted++;
         break;
@@ -91,7 +125,7 @@
       for (const fx of [0.12, 0.37, 0.63, 0.88]) {
         for (const fy of [0.1, 0.35, 0.6, 0.85]) {
           const els = document.elementsFromPoint(w * fx, h * fy);
-          let L = backgroundUnder(els);
+          let L = backgroundUnder(els, behind, memo);
           if (L === null) {
             painted++;
             continue;

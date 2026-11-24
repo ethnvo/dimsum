@@ -1,0 +1,193 @@
+// Visits real sites with the extension loaded and looks for damage, automatically:
+//   - text that was readable on the original page and is not any more
+//   - text that ends up near-invisible, whatever it was before
+//   - large surfaces that are still bright after conversion
+// Every text element is measured twice on the same page: with our stylesheets on, and with
+// them switched off (ours are the adopted sheets with media "screen").
+//
+//   node scripts/audit.js [--scheme=dark|light] [--wait=3500] [--json=out.json] url...
+import { chromium } from 'playwright';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const args = process.argv.slice(2);
+const opt = (name, fallback) => (args.find((a) => a.startsWith(`--${name}=`)) || '').split('=')[1] || fallback;
+const urls = args.filter((a) => !a.startsWith('--'));
+const wait = Number(opt('wait', 3500));
+const jsonOut = opt('json', '');
+
+// Runs in the page.
+function measure() {
+  const pen = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+  const parse = (text) => {
+    if (!text) return null;
+    const m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/.exec(text);
+    if (m) return [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : m[4].endsWith('%') ? parseFloat(m[4]) / 100 : +m[4]];
+    pen.clearRect(0, 0, 1, 1);
+    pen.fillStyle = '#000';
+    pen.fillStyle = text;
+    pen.fillRect(0, 0, 1, 1);
+    const d = pen.getImageData(0, 0, 1, 1).data;
+    return [d[0], d[1], d[2], d[3] / 255];
+  };
+  const lin = (v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const lum = (c) => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+  const contrast = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+  const MEDIA = new Set(['img', 'video', 'canvas', 'picture', 'iframe', 'embed', 'object', 'svg']);
+
+  const ours = [];
+  const collect = (scope) => {
+    for (const s of scope.adoptedStyleSheets) if (s.media.mediaText === 'screen') ours.push(s);
+    for (const el of scope.querySelectorAll('*')) if (el.shadowRoot) collect(el.shadowRoot);
+  };
+  collect(document);
+
+  // what is painted behind `el`: [r, g, b] or null when an image is in the way
+  const backdrop = (el) => {
+    for (let n = el; n; n = n.parentNode || n.host) {
+      if (n.nodeType !== 1) continue;
+      const cs = getComputedStyle(n);
+      const bg = parse(cs.backgroundColor);
+      if (bg && bg[3] >= 0.5) return bg;
+      const image = cs.backgroundImage;
+      if (image && image !== 'none') {
+        const stops = [...image.matchAll(/rgba?\([^)]*\)|oklch\([^)]*\)|oklab\([^)]*\)/g)].map((m) => parse(m[0])).filter((c) => c && c[3] >= 0.5);
+        if (!stops.length) return null;
+        return stops.reduce((a, c) => [a[0] + c[0] / stops.length, a[1] + c[1] / stops.length, a[2] + c[2] / stops.length], [0, 0, 0]);
+      }
+    }
+    return /\bdark\b/.test(getComputedStyle(document.documentElement).colorScheme) ? [18, 18, 18] : [255, 255, 255];
+  };
+
+  const name = (el) => {
+    const cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/).slice(0, 2).join('.') : '';
+    return `${el.localName}${el.id ? `#${el.id}` : ''}${cls ? `.${cls}` : ''}`;
+  };
+  const visible = (el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) return null;
+    if (el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return null;
+    return r;
+  };
+
+  // text elements
+  const texts = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const seen = new Set();
+  for (let n = walker.nextNode(); n && texts.length < 700; n = walker.nextNode()) {
+    const el = n.parentElement;
+    if (!el || seen.has(el) || n.nodeValue.trim().length < 2 || MEDIA.has(el.localName) || el.closest('svg, script, style, noscript')) continue;
+    seen.add(el);
+    const r = visible(el);
+    if (!r || parseFloat(getComputedStyle(el).fontSize) < 9) continue;
+    texts.push({ el, text: n.nodeValue.trim().slice(0, 28), box: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] });
+  }
+  const snap = () => texts.map(({ el }) => {
+    const fg = parse(getComputedStyle(el).color);
+    const bg = backdrop(el);
+    return fg && bg && fg[3] >= 0.4 ? { fg: fg.slice(0, 3).map(Math.round), bg: bg.slice(0, 3).map(Math.round), ratio: contrast(fg, bg) } : null;
+  });
+
+  const after = snap();
+  // large surfaces that are still bright
+  const bright = [];
+  for (const el of document.body.querySelectorAll('*')) {
+    if (bright.length > 40 || MEDIA.has(el.localName) || el.closest('svg')) continue;
+    const bg = parse(getComputedStyle(el).backgroundColor);
+    if (!bg || bg[3] < 0.5 || lum(bg) < 0.55) continue;
+    const r = visible(el);
+    if (!r || r.width < 150 || r.height < 50) continue;
+    // ...and actually be what is painted there, not something covered by darker children
+    let showing = 0;
+    for (const [fx, fy] of [[0.5, 0.5], [0.2, 0.3], [0.8, 0.7]]) {
+      const x = Math.max(0, Math.min(innerWidth - 1, r.left + r.width * fx));
+      const y = Math.max(0, Math.min(innerHeight - 1, r.top + r.height * fy));
+      for (const top of document.elementsFromPoint(x, y)) {
+        if (MEDIA.has(top.localName)) break;
+        const c = parse(getComputedStyle(top).backgroundColor);
+        if (c && c[3] >= 0.5) {
+          if (top === el) showing++;
+          break;
+        }
+      }
+    }
+    if (showing >= 2) bright.push({ el: name(el), bg: bg.slice(0, 3).map(Math.round).join(','), box: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] });
+  }
+  for (const s of ours) s.disabled = true;
+  const before = snap();
+  for (const s of ours) s.disabled = false;
+
+  const broke = [];
+  const faint = [];
+  texts.forEach((t, i) => {
+    const a = after[i];
+    const b = before[i];
+    if (!a) return;
+    const row = { el: name(t.el), text: t.text, box: t.box, after: `${a.fg} on ${a.bg} = ${a.ratio.toFixed(1)}`, before: b ? `${b.fg} on ${b.bg} = ${b.ratio.toFixed(1)}` : '?' };
+    if (b && b.ratio >= 4.5 && a.ratio < 3) broke.push(row);
+    else if (a.ratio < 1.8 && (!b || b.ratio >= 1.8)) faint.push(row);
+  });
+  return { texts: texts.length, ours: ours.length, broke, faint, bright };
+}
+
+const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dimsum-audit-'));
+const ctx = await chromium.launchPersistentContext(userDir, {
+  channel: 'chromium',
+  headless: true,
+  colorScheme: opt('scheme', 'dark'),
+  viewport: { width: 1280, height: 900 },
+  userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
+  args: [`--disable-extensions-except=${ROOT}`, `--load-extension=${ROOT}`],
+});
+const report = [];
+try {
+  const sw = ctx.serviceWorkers()[0] || (await ctx.waitForEvent('serviceworker', { timeout: 15000 }));
+  for (const url of urls) {
+    const page = await ctx.newPage();
+    const row = { url };
+    try {
+      await page.goto(url, { waitUntil: 'load', timeout: 40000 }).catch((e) => (row.nav = e.message.split('\n')[0].slice(0, 80)));
+      await page.waitForTimeout(wait);
+      row.state = await sw.evaluate(async (u) => {
+        const tabs = await chrome.tabs.query({});
+        const tab = tabs.find((t) => t.url === u) || tabs.find((t) => (t.url || '').startsWith(u.slice(0, 18)));
+        try {
+          const s = tab ? await chrome.tabs.sendMessage(tab.id, { type: 'dimsum:state' }, { frameId: 0 }) : null;
+          return s ? { active: s.active, verdict: s.verdict, ms: s.stats ? s.stats.ms : 0 } : null;
+        } catch {
+          return null;
+        }
+      }, page.url());
+      // the top of the page, then two more screens further down
+      const parts = [];
+      for (const screen of [0, 1.6, 3.5]) {
+        const scrolled = await page.evaluate((k) => { window.scrollTo(0, innerHeight * k); return scrollY; }, screen);
+        if (screen && scrolled < 200) break;
+        if (screen) await page.waitForTimeout(900);
+        parts.push(await page.evaluate(measure));
+      }
+      row.texts = parts.reduce((n, p) => n + p.texts, 0);
+      row.ours = parts[0].ours;
+      for (const key of ['broke', 'faint', 'bright']) {
+        const seen = new Set();
+        row[key] = parts.flatMap((p) => p[key]).filter((x) => { const k = `${x.el}|${x.after || x.bg}`; return seen.has(k) ? false : seen.add(k); });
+      }
+    } catch (e) {
+      row.error = e.message.split('\n')[0].slice(0, 120);
+    }
+    report.push(row);
+    const host = new URL(url).host.replace(/^www\./, '');
+    console.log(`${host.padEnd(30)} ${row.state ? (row.state.active ? `converted ${String(row.state.ms).padStart(4)}ms` : `left alone (${row.state.verdict})`) : 'no state'.padEnd(16)}  texts=${row.texts ?? '-'} broke=${row.broke?.length ?? '-'} faint=${row.faint?.length ?? '-'} bright=${row.bright?.length ?? '-'}${row.error ? `  ERROR ${row.error}` : ''}`);
+    for (const b of (row.broke || []).slice(0, 4)) console.log(`      broke  ${b.el.slice(0, 44).padEnd(44)} "${b.text}"  ${b.before}  ->  ${b.after}`);
+    for (const b of (row.faint || []).slice(0, 3)) console.log(`      faint  ${b.el.slice(0, 44).padEnd(44)} "${b.text}"  ${b.before}  ->  ${b.after}`);
+    for (const b of (row.bright || []).slice(0, 3)) console.log(`      bright ${b.el.slice(0, 44).padEnd(44)} ${b.bg}  box ${b.box}`);
+    await page.close();
+  }
+} finally {
+  await ctx.close();
+  fs.rmSync(userDir, { recursive: true, force: true });
+}
+if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify(report, null, 1));
