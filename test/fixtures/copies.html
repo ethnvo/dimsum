@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Variables redefined in awkward ways</title>
+<!-- the browser may load this stylesheet, the extension's worker may not: its rules stay unseen -->
+<link rel="stylesheet" href="{{cdn}}/redefine.css?onlybrowser">
+<style>
+  :root { --blue: 221 83% 53%; --bg: 0 0% 100%; --brand: #fff; --token: #fff; }
+  body { background: #fff; color: #000; margin: 0; }
+  div, button { display: block; min-height: 14px; border: 0; }
+  .brand { --bg: var(--blue); }
+  .box { background-color: hsl(var(--bg)); }
+  .btn { background-color: var(--brand); }
+  .tok { background-color: var(--token); }
+  .sys { --token: Canvas; }
+  .late-root { background: var(--page-bg); }
+</style>
+</head>
+<body>
+<div class="box" id="box-plain">white through components</div>
+<div class="box brand" id="box-brand">redefined through another variable</div>
+<button class="btn redefined" id="btn">redefined in a stylesheet that cannot be read</button>
+<div class="tok sys" id="sys">redefined to a system color</div>
+<div style="--token: Canvas"><div class="tok" id="inline-tok">redefined inline to a system color</div></div>
+<div class="late-root" id="late-root">given a value by script, later</div>
+<script>
+  window.setLate = () => document.documentElement.style.setProperty('--page-bg', '#ffffff');
+</script>
+</body>
+</html>

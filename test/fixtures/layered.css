@@ -1,0 +1,2 @@
+@import url("layered-reset.css") layer(reset);
+@layer components { .btn { background-color: #b00020; color: #fff; } }

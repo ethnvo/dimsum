@@ -38,6 +38,18 @@
   const classMemo = new Map();
   const probed = new Set();
   const noCopies = new Set(); // custom properties that must not be read through converted copies
+  const families = new Map(); // custom property -> the kinds of converted copies it has somewhere
+  const declared = new Set(); // custom properties some processed rule declares
+  const blind = new Set(); // hrefs of stylesheets we can only know through a fetched copy
+  let familyGrew = false; // an already-declared property gained a kind of copy: earlier output is stale
+  let copiesOff = false; // some stylesheet could not be seen at all: copies might be stale, use none
+  const onFamily = (name) => {
+    if (declared.has(name)) familyGrew = true;
+  };
+  function invalidateAll() {
+    ruleCache = new Map();
+    for (const e of entries.values()) e.sig = null;
+  }
   const dirty = new Set();
   const settleListeners = [];
 
@@ -101,6 +113,7 @@
         noteDef(name, value);
         // publish converted copies next to every color a custom property is given
         for (const d of cssvalue.variants(name, value, ctx)) out += `${d.prop}:${d.value}${prio(style, name)};`;
+        declared.add(name);
         continue;
       }
       if (name === 'color-scheme') {
@@ -146,7 +159,10 @@
           else if (fix) next = fix;
         }
       }
-      if (next !== null) out += `${name}:${next}${prio(style, name)};`;
+      // Every managed declaration is mirrored, converted or not: a twin sheet that skipped the
+      // unchanged ones would let an earlier rule's twin outrank a later rule it used to lose to.
+      if (next === null) next = cssvalue.verbatim(value, ctx);
+      out += `${name}:${next}${prio(style, name)};`;
     }
     return fromShorthands + out;
   }
@@ -189,7 +205,9 @@
     if (rule instanceof CSSSupportsRule) return wrap(`@supports ${rule.conditionText}`, rule, ctx);
     if (rule instanceof CSSKeyframesRule) return genKeyframes(rule, ctx);
     if (rule instanceof CSSImportRule) return genImport(rule, ctx);
-    if (is(rule, 'CSSLayerBlockRule')) return wrap(`@layer ${rule.name}`, rule, ctx);
+    // A named layer can be rejoined from our sheet. An anonymous one cannot - a new anonymous
+    // layer would outrank every layer of the page - so its rules are left as they are.
+    if (is(rule, 'CSSLayerBlockRule')) return rule.name ? wrap(`@layer ${rule.name}`, rule, ctx) : '';
     if (is(rule, 'CSSContainerRule')) return wrap(`@container ${rule.conditionText}`, rule, ctx);
     if (is(rule, 'CSSStartingStyleRule')) return wrap('@starting-style', rule, ctx);
     if (is(rule, 'CSSScopeRule')) return rule.start ? wrap(`@scope (${rule.start})${rule.end ? ` to (${rule.end})` : ''}`, rule, ctx) : '';
@@ -197,8 +215,7 @@
       // A registered property that does not inherit cannot have inherited copies standing in for it.
       if (rule.inherits === false && !noCopies.has(rule.name)) {
         noCopies.add(rule.name);
-        ruleCache = new Map();
-        for (const e of entries.values()) e.sig = null;
+        invalidateAll();
         scheduleAll();
       }
       return '';
@@ -220,7 +237,7 @@
     for (const frame of rule.cssRules) {
       const extra = genStyle(frame.style, ctx);
       if (extra) any = true;
-      const own = frame.style.cssText;
+      const own = cssvalue.absolutizeUrls(frame.style.cssText, ctx.baseURL);
       body += `${frame.keyText}{${own}${own && !own.trim().endsWith(';') ? ';' : ''}${extra}}`;
     }
     return any ? `@keyframes ${CSS.escape(rule.name)}{${body}}` : '';
@@ -241,12 +258,18 @@
       text = sheet ? genRules(sheet.cssRules, inner) : '';
       if (sheet && ctx.tally.lossy !== lossyBefore) text = fromCopy(href, sheet.cssRules, ctx) ?? text;
     } catch {
+      blind.add(href);
       text = genCopy(href, ctx);
     }
+    return importContext(text, rule.layerName, rule.supportsText, rule.media && rule.media.mediaText);
+  }
+
+  // Puts the rules of an imported sheet back inside the conditions of its @import.
+  function importContext(text, layer, supports, media) {
     if (!text) return '';
-    if (rule.supportsText) text = `@supports (${rule.supportsText}){${text}}`;
-    if (rule.layerName !== null && rule.layerName !== undefined) text = `@layer ${rule.layerName}{${text}}`;
-    const media = rule.media && rule.media.mediaText;
+    if (layer === '') return ''; // imported into an anonymous layer: see CSSLayerBlockRule above
+    if (supports) text = `@supports (${supports}){${text}}`;
+    if (layer) text = `@layer ${layer}{${text}}`;
     if (media && media !== 'all') text = PRINT_ONLY.test(media) ? '' : `@media ${media}{${text}}`;
     return text;
   }
@@ -265,9 +288,14 @@
     const imports = [];
     const body = text
       .replace(IMPORT_STMT, (_, _q, url, tail) => {
-        const cond = tail.trim();
+        // @import url(x) layer(name) supports(cond) media-query;
+        let cond = tail.trim();
+        let layer = null;
+        let supports = '';
+        cond = cond.replace(/\bsupports\(((?:[^()]|\([^()]*\))*)\)/i, (_m, inner) => ((supports = inner), ''));
+        cond = cond.replace(/\blayer\b(?:\(\s*([^)]*?)\s*\))?/i, (_m, name) => ((layer = name || ''), ''));
         try {
-          imports.push({ href: new URL(url, baseURL).href, media: /layer|supports/i.test(cond) ? '' : cond });
+          imports.push({ href: new URL(url, baseURL).href, media: cond.trim(), layer, supports });
         } catch {
           /* bad url */
         }
@@ -288,7 +316,15 @@
         if (typeof text !== 'string') throw new Error('no css');
         copies.set(href, parseCopy(text, href));
       })
-      .catch(() => copies.set(href, { state: 'failed' }))
+      .catch(() => {
+        copies.set(href, { state: 'failed' });
+        // A stylesheet nobody can show us may redefine any variable. Converted copies would
+        // then be stale without our knowing, so from here on every use is converted live.
+        if (blind.has(href) && !copiesOff) {
+          copiesOff = true;
+          invalidateAll();
+        }
+      })
       .finally(() => {
         pendingCopies--;
         for (const e of entries.values()) if (e.waiting && e.waiting.has(href)) e.sig = null;
@@ -348,8 +384,8 @@
     const inner = Object.create(ctx, { baseURL: { value: href } });
     let out = '';
     for (const imp of c.imports) {
-      const t = genCopy(imp.href, ctx);
-      if (t) out += imp.media && imp.media !== 'all' ? (PRINT_ONLY.test(imp.media) ? '' : `@media ${imp.media}{${t}}`) : t;
+      if (blind.has(href)) blind.add(imp.href);
+      out += importContext(genCopy(imp.href, ctx), imp.layer, imp.supports, imp.media);
     }
     return out + genRules(c.sheet.cssRules, inner);
   }
@@ -384,7 +420,17 @@
       const last = rules[n - 1];
       tail = last instanceof CSSStyleRule ? last.cssText : `${last.constructor.name}${last.cssRules ? last.cssRules.length : ''}`;
     }
-    return `${src.disabled}|${src.media.mediaText}|${n}|${tail}|${theme.key}`;
+    // @imports come first in a sheet and arrive on their own schedule
+    let imports = '';
+    for (let i = 0; i < n && rules[i] instanceof CSSImportRule; i++) {
+      try {
+        const sheet = rules[i].styleSheet;
+        imports += sheet ? `i${sheet.cssRules.length}` : 'i-';
+      } catch {
+        imports += 'ix';
+      }
+    }
+    return `${src.disabled}|${src.media.mediaText}|${n}|${imports}|${tail}|${theme.key}`;
   }
 
   function build(e, src) {
@@ -404,7 +450,7 @@
     if (src.disabled) return;
     const media = src.media.mediaText;
     if (PRINT_ONLY.test(media)) return;
-    const ctx = { theme, baseURL: src.href || document.baseURI, varType, unknown: new Set(), waiting: new Set(), tally: { miss: 0, lossy: 0 }, selector: null, noCopies,
+    const ctx = { theme, baseURL: src.href || document.baseURI, varType, unknown: new Set(), waiting: new Set(), tally: { miss: 0, lossy: 0 }, selector: null, noCopies, families, onFamily, copies: !copiesOff,
       // a background image was still being looked at: redo this sheet once the answer is in
       onLate: () => {
         e.sig = null;
@@ -425,7 +471,10 @@
         const better = src.href ? fromCopy(src.href, rules, ctx) : node && node.localName === 'style' ? fromStyleText(node, rules, ctx) : null;
         if (better !== null) text = better;
       }
-    } else if (src.href) text = genCopy(src.href, ctx);
+    } else if (src.href) {
+      blind.add(src.href);
+      text = genCopy(src.href, ctx);
+    }
     if (text && media && media !== 'all') text = `@media ${media}{${text}}`;
     if (ctx.unknown.size) e.unknown = ctx.unknown;
     e.waiting = ctx.waiting.size ? ctx.waiting : null;
@@ -490,7 +539,8 @@
   }
 
   function prune() {
-    if (entries.size < 200) return;
+    if (entries.size < 200 && !dropped) return;
+    dropped = false;
     const live = new Set();
     for (const list of scopeSources.values()) for (const s of list) live.add(s);
     for (const src of entries.keys()) if (!live.has(src)) entries.delete(src);
@@ -504,6 +554,11 @@
     const list = [...dirty];
     dirty.clear();
     for (const s of list) syncScope(s);
+    for (let pass = 0; familyGrew && pass < 3; pass++) {
+      familyGrew = false;
+      invalidateAll();
+      for (const s of scopes.all()) syncScope(s);
+    }
     settleUnknown();
     prune();
     spent += performance.now() - t0;
@@ -542,6 +597,16 @@
     }
     return out;
   };
+
+  // A shadow root that left the page: forget it and its stylesheets (a stylesheet leads back
+  // to its <style>, and from there to the whole discarded subtree).
+  let dropped = false;
+  scopes.onDrop((scope) => {
+    scopeSources.delete(scope);
+    dirty.delete(scope);
+    dropped = true;
+    if (active) schedule(document);
+  });
 
   scopes.addProvider(provider);
   scopes.onMutations((_records, scope) => schedule(scope));
@@ -602,6 +667,23 @@
     whenSettled: (cb) => (active && (pendingCopies || queued) ? settleListeners.push(cb) : cb()),
     varType,
     noCopies,
+    families,
+    onFamily,
+    copiesOn: () => !copiesOff,
+    // A custom property set in a style attribute (often by script, after everything else):
+    // learn its type, and redo the sheets that were waiting to know what it holds.
+    noteInline(name, value) {
+      noteDef(name, value);
+      probed.delete(name);
+      let woke = false;
+      for (const e of entries.values()) {
+        if (e.unknown && e.unknown.has(name)) {
+          e.sig = null;
+          woke = true;
+        }
+      }
+      if (woke) scheduleAll();
+    },
     stats: () => ({ ms: Math.round(spent), runs, sheets: entries.size, overrides: textSheets.size }),
     builds: () => builds.slice(),
   };

@@ -183,20 +183,24 @@
   // holds bare components meant for hsl(var(--x)) or rgb(var(--x)).
 
   const copyName = (kind, name, wrapper = '') => `--dimsum-${color.LETTER[kind]}${wrapper}-${name.slice(2)}`;
-  const hasCopy = (name, ctx) => SAFE_NAME.test(name) && !(ctx.noCopies && ctx.noCopies.has(name));
+  const hasCopy = (name, ctx) => ctx.copies !== false && SAFE_NAME.test(name) && !(ctx.noCopies && ctx.noCopies.has(name));
 
   // A substitution token (var(), env(), ...) in a place where it stands for one color.
   function useVar(kind, k, ctx) {
     const name = varName(k);
     const live = color.cssExpr(kind, k.s);
+    if (ctx.touched) ctx.touched.n++;
     return name && hasCopy(name, ctx) ? `var(${copyName(kind, name)}, ${live})` : live;
   }
 
   // `s` is one complete <color>. Returns its replacement, or `s` itself when nothing should change.
   function convertColor(kind, s, ctx) {
-    const key = `${ctx.theme.key}|${kind}|${ctx.noCopies ? ctx.noCopies.size : 0}|${s}`;
+    const key = `${ctx.theme.key}|${kind}|${ctx.copies === false ? 'x' : ctx.noCopies ? ctx.noCopies.size : 0}|${s}`;
     const hit = memo.get(key);
-    if (hit !== undefined) return hit;
+    if (hit !== undefined) {
+      if (hit !== s && ctx.touched) ctx.touched.n++;
+      return hit;
+    }
     let out = s;
     const rgba = color.parse(s);
     if (rgba) {
@@ -226,6 +230,7 @@
     }
     if (memo.size > 20000) memo.clear();
     memo.set(key, out);
+    if (out !== s && ctx.touched) ctx.touched.n++; // ctx.touched: how many colors a call actually changed
     return out;
   }
 
@@ -234,28 +239,71 @@
   const RGB_PARTS = /^(\d{1,3})(?:\s*,\s*|\s+)(\d{1,3})(?:\s*,\s*|\s+)(\d{1,3})$/;
 
   // The converted copies to declare wherever `name: value` is declared.
+  //
+  // A copy must never outlive the value it was made from: an element that redefines --x in a
+  // way we cannot convert must not go on reading an inherited copy of the old --x. So every
+  // declaration of --x speaks for every kind of copy --x has anywhere (ctx.families remembers
+  // which: 'p' plain, 'h' hsl components, 'r' rgb components) - a converted value where it
+  // can, `initial` where it cannot, which sends uses back to the live conversion.
+  const WRAP = { p: '', h: 'h', r: 'r' };
   function variants(name, value, ctx) {
     if (!SAFE_NAME.test(name) || name.startsWith('--dimsum-')) return [];
     const v = value.trim();
     const low = v.toLowerCase();
-    if (WIDE.has(low)) return KINDS.map((kind) => ({ prop: copyName(kind, name), value: low }));
-    const cls = classify(v);
-    if (cls === 'color') return KINDS.map((kind) => ({ prop: copyName(kind, name), value: convertColor(kind, v, ctx) }));
-    if (cls !== 'other') {
-      // --a: var(--b): chain to b's copy
-      const k = solid(scan(v))[0];
-      if (substType(k, ctx) === false) return [];
-      return KINDS.map((kind) => ({ prop: copyName(kind, name), value: useVar(kind, k, ctx) }));
+    const families = ctx.families || null;
+    const known = families ? families.get(name) : null;
+    const out = [];
+    const made = new Set();
+    const emit = (family, valueFor) => {
+      made.add(family);
+      for (const kind of KINDS) out.push({ prop: copyName(kind, name, WRAP[family]), value: valueFor(kind) });
+    };
+
+    if (WIDE.has(low)) {
+      emit('p', () => low);
+      if (known) for (const f of known) if (f !== 'p') emit(f, () => low);
+    } else {
+      const cls = classify(v);
+      if (cls === 'color') {
+        emit('p', (kind) => convertColor(kind, v, ctx));
+      } else if (cls !== 'other') {
+        // --a: var(--b): chain to whatever copies b has
+        const k = solid(scan(v))[0];
+        const target = cls.alias;
+        const theirs = families ? families.get(target) : null;
+        const componentsOnly = theirs && !theirs.has('p');
+        if (!componentsOnly && substType(k, ctx) !== false) emit('p', (kind) => useVar(kind, k, ctx));
+        if (theirs && SAFE_NAME.test(target)) {
+          for (const f of theirs) {
+            if (f === 'p') continue;
+            const fn = f === 'h' ? 'hsl' : 'rgb';
+            emit(f, (kind) => `var(${copyName(kind, target, f)}, ${color.cssExpr(kind, `${fn}(var(${target}))`)})`);
+          }
+        }
+      } else {
+        // bare components, for hsl(var(--x)) / rgb(var(--x))
+        let rgba = null;
+        let family = null;
+        if (HSL_PARTS.test(v)) [family, rgba] = ['h', color.parse(`hsl(${v})`)];
+        else {
+          const m = RGB_PARTS.exec(v);
+          if (m && m.slice(1).every((x) => Number(x) <= 255)) [family, rgba] = ['r', color.parse(`rgb(${v})`)];
+        }
+        if (rgba) emit(family, (kind) => color.format(color.transform(kind, rgba, ctx.theme)));
+      }
     }
-    let wrapper = null;
-    let rgba = null;
-    if (HSL_PARTS.test(v)) [wrapper, rgba] = ['h', color.parse(`hsl(${v})`)];
-    else {
-      const m = RGB_PARTS.exec(v);
-      if (m && m.slice(1).every((x) => Number(x) <= 255)) [wrapper, rgba] = ['r', color.parse(`rgb(${v})`)];
+
+    if (families) {
+      let set = known;
+      for (const f of made) {
+        if (set && set.has(f)) continue;
+        if (!set) families.set(name, (set = new Set()));
+        set.add(f);
+        if (ctx.onFamily) ctx.onFamily(name, f);
+      }
+      if (set) for (const f of set) if (!made.has(f)) for (const kind of KINDS) out.push({ prop: copyName(kind, name, WRAP[f]), value: 'initial' });
     }
-    if (!rgba) return [];
-    return KINDS.map((kind) => ({ prop: copyName(kind, name, wrapper), value: color.format(color.transform(kind, rgba, ctx.theme)) }));
+    return out;
   }
 
   // The address inside a url() token, unquoted.
@@ -352,8 +400,28 @@
     return layers;
   }
 
-  // Pulls the color (and gradient) out of a shorthand as longhand declarations, so nothing
-  // else the shorthand sets - images, sizes, widths - is ever re-emitted.
+  // Every url(...) in a piece of CSS text, made absolute (fragment and data: urls left alone).
+  const URL_TOKEN = /url\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^)"'\s][^)]*?))\s*\)/gi;
+  function absolutizeUrls(text, baseURL) {
+    if (!baseURL || !text.includes('url(')) return text;
+    return text.replace(URL_TOKEN, (whole, dq, sq, bare) => {
+      const u = (dq ?? sq ?? bare ?? '').replace(/\\(.)/g, '$1').trim();
+      if (!u || u[0] === '#' || /^data:/i.test(u)) return whole;
+      try {
+        return `url("${new URL(u, baseURL).href.replace(/["\\]/g, '\\$&')}")`;
+      } catch {
+        return whole;
+      }
+    });
+  }
+
+  // A value that needs no conversion, ready to be repeated in one of our stylesheets (which
+  // do not share the original stylesheet's base url).
+  const verbatim = (value, ctx) => absolutizeUrls(value.trim(), ctx.baseURL);
+
+  // The color (and images) a shorthand sets, as longhand declarations - converted where
+  // needed, repeated as they are otherwise - so that nothing else the shorthand sets (sizes,
+  // positions, widths) is ever re-emitted. Says nothing about a part it cannot be sure of.
   function shorthand(prop, value, ctx) {
     const v = value.trim();
     const out = [];
@@ -362,8 +430,7 @@
     const parts = solid(tokens);
 
     if (COLOR_LISTS.has(prop)) {
-      const res = walk(tokens, 'border', ctx, true);
-      if (res.changed) out.push({ prop, value: res.text });
+      out.push({ prop, value: walk(tokens, 'border', ctx, true).text });
       return out;
     }
 
@@ -371,20 +438,28 @@
       const layers = splitLayers(tokens);
       const last = solid(layers[layers.length - 1]);
       const lit = last.find(isColorLiteral);
+      const looked = new Map(); // each variable is looked up (and counted) once
+      const isColor = (k) => {
+        if (!looked.has(k)) looked.set(k, substType(k, ctx) === true);
+        return looked.get(k);
+      };
       if (lit) {
-        const c = convertColor('bg', lit.s, ctx);
-        if (c !== lit.s) out.push({ prop: 'background-color', value: c });
+        out.push({ prop: 'background-color', value: convertColor('bg', lit.s, ctx) });
       } else {
-        const subs = last.filter(isSubst).filter((k) => substType(k, ctx) === true);
-        if (subs.length) out.push({ prop: 'background-color', value: useVar('bg', subs[subs.length - 1], ctx) });
+        const subs = last.filter(isSubst);
+        const colors = subs.filter(isColor);
+        if (colors.length) out.push({ prop: 'background-color', value: useVar('bg', colors[colors.length - 1], ctx) });
+        else if (!subs.length) out.push({ prop: 'background-color', value: 'transparent' }); // none given: the initial value
       }
-      if (layers.length === 1) {
-        const grad = parts.find((k) => k.t === 'fn' && IMAGE_FNS.has(k.name));
-        if (grad) {
-          const res = walk([grad], ctx.kind || 'bg', ctx, false);
-          if (res.changed) out.push({ prop: 'background-image', value: res.text });
-        }
+      // the image of every layer, unless a variable of unknown content might be holding one
+      const images = [];
+      for (const layer of layers) {
+        const items = solid(layer);
+        if (items.some((k) => isSubst(k) && !isColor(k))) return out;
+        const image = items.find((k) => k.t === 'fn' && (k.name === 'url' || IMAGE_FNS.has(k.name)));
+        images.push(!image ? 'none' : image.name === 'url' ? absoluteUrl(image, ctx) : walk([image], ctx.kind || 'bg', ctx, false).text);
       }
+      out.push({ prop: 'background-image', value: images.join(', ') });
       return out;
     }
 
@@ -393,32 +468,32 @@
     const kind = BORDER_LIKE[prop] ? 'border' : 'fg';
     const lit = parts.find(isColorLiteral);
     if (lit) {
-      const c = convertColor(kind, lit.s, ctx);
-      if (c !== lit.s) out.push({ prop: target, value: c });
+      out.push({ prop: target, value: convertColor(kind, lit.s, ctx) });
       return out;
     }
     const subs = parts.filter(isSubst);
-    if (!subs.length) return out;
-    const typed = subs.filter((k) => (ctx.varType ? ctx.varType(varName(k)) : undefined) === true);
+    const typeOf = (k) => {
+      const name = varName(k);
+      if (name && NOT_A_COLOR_NAME.test(name)) return false;
+      return name && ctx.varType ? ctx.varType(name) : undefined;
+    };
+    if (subs.every((k) => typeOf(k) === false)) {
+      // no color anywhere (none given, or only variables known to hold something else)
+      out.push({ prop: target, value: 'currentcolor' });
+      return out;
+    }
+    const typed = subs.filter((k) => typeOf(k) === true);
     let pick = typed[typed.length - 1];
     if (!pick && subs.length === 1 && BORDER_LIKE[prop]) {
       // "1px solid var(--x)": by convention the color comes last, after a width or style.
       const k = subs[0];
-      const name = varName(k);
-      const known = name && ctx.varType ? ctx.varType(name) : undefined;
-      if (known === undefined && parts.length > 1 && parts[parts.length - 1] === k && !(name && NOT_A_COLOR_NAME.test(name))) {
+      if (typeOf(k) === undefined && parts.length > 1 && parts[parts.length - 1] === k) {
         pick = k;
         substType(k, ctx); // a guess: note it, so the answer is revisited once the type is known
       }
     }
-    if (pick) {
-      out.push({ prop: target, value: useVar(kind, pick, ctx) });
-    } else {
-      for (const k of subs) {
-        const name = varName(k);
-        if (name && !NOT_A_COLOR_NAME.test(name)) substType(k, ctx);
-      }
-    }
+    if (pick) out.push({ prop: target, value: useVar(kind, pick, ctx) });
+    else for (const k of subs) if (typeOf(k) === undefined) substType(k, ctx);
     return out;
   }
 
@@ -489,5 +564,5 @@
   const shorthandsFor = (longhand) => SHORTHANDS_FOR[longhand] || [];
   const isShorthand = (prop) => prop === 'background' || prop === 'text-decoration' || prop === '-webkit-text-stroke' || prop in BORDER_LIKE || COLOR_LISTS.has(prop);
 
-  D.cssvalue = { PROPS, rewrite, shorthand, variants, parseDeclarations, attrSelector, classify, shorthandsFor, isShorthand, soleUrl, scan };
+  D.cssvalue = { PROPS, rewrite, shorthand, variants, verbatim, absolutizeUrls, parseDeclarations, attrSelector, classify, shorthandsFor, isShorthand, soleUrl, scan };
 })();

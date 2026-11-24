@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Who wins</title>
+<link rel="stylesheet" href="/sub/k.css">
+<link rel="stylesheet" href="{{cdn}}/layered.css">
+<style>
+  @import url("/late-import.css?delay=600");
+  body { background: #fff; color: #000; margin: 0; }
+  div, span { display: block; min-height: 14px; }
+  /* a later rule of equal weight whose value needs no conversion must still win */
+  .card { background-color: #fff; border: 1px solid #ccc; color: #000; }
+  .ghost { background-color: transparent; border-color: transparent; }
+  .gold { color: #ffd700; }
+  .navy { background-color: #0a1f44; }
+  .pic { background-image: linear-gradient(#fff, #fff); }
+  .photo { background-image: url(/gen/photo-dark.png); }
+  /* a var() shorthand, then a longhand that overrides part of it with an unchanged value */
+  :root { --track: #ddd; }
+  .sp { border: 4px solid var(--track); border-top-color: transparent; }
+  /* an anonymous layer is weaker than a named layer declared after it */
+  @layer { .x { background-color: #fff; } }
+  @layer theme { .x { background-color: #7a0000; } }
+</style>
+</head>
+<body>
+<div class="card ghost" id="ghost">ghost card</div>
+<span class="card gold" id="gold">gold text</span>
+<div class="card navy" id="navy">navy card</div>
+<div class="pic photo" id="photo">photo wins over gradient</div>
+<div class="sp" id="sp">spinner</div>
+<div class="x" id="x">layers</div>
+<div class="kf" id="kf">keyframes with relative urls</div>
+<button class="btn" id="btn">layered import</button>
+<div class="late" id="late">from a slow import</div>
+</body>
+</html>

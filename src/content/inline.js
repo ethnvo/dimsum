@@ -20,7 +20,7 @@
   const seen = new Set(); // "attr=value" strings already handled
   const rules = new Set(); // rule texts already in the sheet
 
-  const ctx = (kind) => ({ theme, baseURL: document.baseURI, varType: D.engine.varType, noCopies: D.engine.noCopies, unknown: null, tally: null, kind });
+  const ctx = (kind) => ({ theme, baseURL: document.baseURI, varType: D.engine.varType, noCopies: D.engine.noCopies, families: D.engine.families, onFamily: D.engine.onFamily, copies: D.engine.copiesOn(), unknown: null, tally: null, kind, touched: { n: 0 } });
   const quote = (s) => s.replace(/["\\]/g, '\\$&').replace(/\n/g, '\\a ');
 
   function add(rule) {
@@ -55,6 +55,7 @@
       let out = null;
       if (d.prop.startsWith('--')) {
         // a custom property set inline needs its converted copies set on the same element
+        D.engine.noteInline(d.prop, d.value);
         const copies = cssvalue.variants(d.prop, d.value, ctx());
         if (copies.length) out = copies.map((c) => `${c.prop}:${c.value} !important`).join(';');
       } else if (d.prop in PROPS) {
@@ -62,8 +63,10 @@
         if (next === null && d.prop === 'background-image') next = backgroundFix(d.value, text);
         if (next !== null) out = `${d.prop}:${next} !important`;
       } else if (cssvalue.isShorthand(d.prop)) {
-        const parts = cssvalue.shorthand(d.prop, d.value, ctx(clipsText && d.prop === 'background' ? 'fg' : undefined));
-        if (parts.length) out = parts.map((p) => `${p.prop}:${p.value} !important`).join(';');
+        // an inline style already outranks every stylesheet rule: only speak up if something changed
+        const c = ctx(clipsText && d.prop === 'background' ? 'fg' : undefined);
+        const parts = cssvalue.shorthand(d.prop, d.value, c);
+        if (c.touched.n) out = parts.map((p) => `${p.prop}:${p.value} !important`).join(';');
       } else if (d.prop === 'color-scheme' && !/dark/i.test(d.value)) {
         out = 'color-scheme:dark !important';
       }

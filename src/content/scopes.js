@@ -11,6 +11,7 @@
   const providers = []; // (scope) => sheets[], in cascade order
   const scopeListeners = [];
   const mutationListeners = [];
+  const dropListeners = [];
   const undefinedHosts = new Set(); // custom elements not upgraded yet
   let running = false;
   let rescanTimer = 0;
@@ -127,6 +128,7 @@
           roots.delete(r);
           observers.get(r)?.disconnect();
           observers.delete(r);
+          for (const cb of dropListeners) cb(r); // everyone must let go of it, or its whole subtree stays alive
         }
       }
     }
@@ -185,5 +187,6 @@
     addProvider: (fn) => void (providers.includes(fn) || providers.push(fn)),
     onScope: (cb) => void scopeListeners.push(cb),
     onMutations: (cb) => void mutationListeners.push(cb),
+    onDrop: (cb) => void dropListeners.push(cb),
   };
 })();

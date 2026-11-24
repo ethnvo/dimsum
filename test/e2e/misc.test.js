@@ -127,3 +127,21 @@ test('the early backdrop uses the background the user chose, not the default', a
     await setStorage(browser, { settings: {} });
   }
 });
+
+test('widgets removed from a long-lived page are let go of (nothing of theirs is kept alive)', async () => {
+  const page = await open('churn', 'churn.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  const cdp = await browser.ctx.newCDPSession(page);
+  const nodes = async () => {
+    await cdp.send('HeapProfiler.collectGarbage');
+    return (await cdp.send('Memory.getDOMCounters')).nodes;
+  };
+  const baseline = await nodes();
+  await page.evaluate(() => window.churn(300));
+  await waitFor(() => page.evaluate(() => getComputedStyle(document.getElementById('far').lastElementChild.shadowRoot.querySelector('.s')).backgroundColor === 'rgb(23, 23, 23)'), { message: 'the widgets to be converted' });
+  assert.ok((await nodes()) > baseline + 1200, 'sanity: the widgets are there');
+  await page.evaluate(() => window.clearAll());
+  const left = await waitFor(async () => { const n = await nodes(); return n < baseline + 150 ? String(n) : false; }, { timeout: 9000, interval: 500, message: `the node count to return to about ${baseline}` });
+  assert.ok(Number(left) < baseline + 150);
+  await page.close();
+});

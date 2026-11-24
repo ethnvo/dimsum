@@ -1,0 +1,2 @@
+@keyframes k { from { background-image: url(a.png); background-color: #fff; } to { background-image: url(b.png); background-color: #fff; } }
+.kf { animation: k 1000s infinite; }

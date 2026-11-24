@@ -67,6 +67,8 @@ export async function serve() {
       res.end(body);
     };
     const cors = url.searchParams.has('cors') ? { 'access-control-allow-origin': '*' } : {};
+    // "?onlybrowser": served to a page's <link>, refused to anything else (such as the extension's worker)
+    if (url.searchParams.has('onlybrowser') && req.headers['sec-fetch-dest'] !== 'style') return send(403, 'text/plain', 'no');
     if (url.pathname.startsWith('/gen/')) {
       const name = url.pathname.slice(5);
       if (!IMAGES[name]) return send(404, 'text/plain', 'no such image');

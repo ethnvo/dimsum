@@ -208,8 +208,10 @@ test('border shorthand: the color is pulled out into its own longhand', () => {
   assert.deepEqual(sh('border-top', '1px solid white'), [{ prop: 'border-top-color', value: EDGE }]);
   assert.deepEqual(sh('outline', 'rgb(255, 255, 255) solid 2px'), [{ prop: 'outline-color', value: EDGE }]);
   assert.deepEqual(sh('border-inline-start', '1px solid #fff'), [{ prop: 'border-inline-start-color', value: EDGE }]);
-  assert.deepEqual(sh('border', '1px solid rgb(48, 54, 61)'), []);
-  assert.deepEqual(sh('border', 'none'), []);
+  // an unchanged color is still reported: the caller mirrors every declaration, changed or not
+  assert.deepEqual(sh('border', '1px solid rgb(48, 54, 61)'), [{ prop: 'border-color', value: 'rgb(48, 54, 61)' }]);
+  // no color given means the property's initial value
+  assert.deepEqual(sh('border', 'none'), [{ prop: 'border-color', value: 'currentcolor' }]);
 });
 
 test('border shorthand: a trailing variable after width/style is the color', () => {
@@ -220,7 +222,7 @@ test('border shorthand: a trailing variable after width/style is the color', () 
 
 test('border shorthand: does not guess when the variable could be the width', () => {
   const c = mk();
-  assert.deepEqual(sh('border', 'var(--border-width) solid', c), []);
+  assert.deepEqual(sh('border', 'var(--border-width) solid', c), [{ prop: 'border-color', value: 'currentcolor' }]);
   assert.deepEqual(sh('border', 'var(--border)', c), []);
   assert.ok(c.unknown.has('--border'));
   const [d] = sh('border', 'var(--gap) solid var(--surface)');
@@ -234,10 +236,12 @@ test('border-color shorthand: every part is a color', () => {
 });
 
 test('background shorthand: color and gradient come out as longhands, images are not re-emitted', () => {
-  assert.deepEqual(sh('background', '#fff url(a.png) no-repeat'), [{ prop: 'background-color', value: SURFACE }]);
-  assert.deepEqual(sh('background', 'url(a.png) center / cover'), []);
-  assert.deepEqual(sh('background', 'linear-gradient(#fff, #fff)'), [{ prop: 'background-image', value: `linear-gradient(${SURFACE}, ${SURFACE})` }]);
-  assert.deepEqual(sh('background', 'url(a.png), linear-gradient(#fff, #fff) #fff'), [{ prop: 'background-color', value: SURFACE }]);
+  const A = 'url("https://cdn.example.com/css/a.png")';
+  assert.deepEqual(sh('background', '#fff url(a.png) no-repeat'), [{ prop: 'background-color', value: SURFACE }, { prop: 'background-image', value: A }]);
+  assert.deepEqual(sh('background', 'url(a.png) center / cover'), [{ prop: 'background-color', value: 'transparent' }, { prop: 'background-image', value: A }]);
+  assert.deepEqual(sh('background', 'linear-gradient(#fff, #fff)'), [{ prop: 'background-color', value: 'transparent' }, { prop: 'background-image', value: `linear-gradient(${SURFACE}, ${SURFACE})` }]);
+  assert.deepEqual(sh('background', 'url(a.png), linear-gradient(#fff, #fff) #fff'), [{ prop: 'background-color', value: SURFACE }, { prop: 'background-image', value: `${A}, linear-gradient(${SURFACE}, ${SURFACE})` }]);
+  assert.deepEqual(sh('background', '#111'), [{ prop: 'background-color', value: '#111' }, { prop: 'background-image', value: 'none' }]);
 });
 
 test('background shorthand: a lone variable is only wrapped once it is known to be a color', () => {
@@ -247,18 +251,17 @@ test('background shorthand: a lone variable is only wrapped once it is known to 
   const c = mk();
   assert.deepEqual(sh('background', 'var(--mystery)', c), []);
   assert.ok(c.unknown.has('--mystery'));
-  assert.deepEqual(sh('background', 'var(--gap)'), []);
+  assert.deepEqual(sh('background', 'var(--gap)'), [], 'known not to be a color, but it could be an image: say nothing');
 });
 
 test('background shorthand: variables inside a gradient', () => {
-  const [d] = sh('background', 'linear-gradient(var(--surface), #fff)');
-  assert.equal(d.prop, 'background-image');
+  const d = sh('background', 'linear-gradient(var(--surface), #fff)').find((x) => x.prop === 'background-image');
   assert.ok(d.value.startsWith('linear-gradient(var(--dimsum-b-surface, okl') && d.value.includes('(from var(--surface) ') && d.value.endsWith(`, ${SURFACE})`), d.value);
 });
 
 test('text-decoration shorthand', () => {
   assert.deepEqual(sh('text-decoration', 'underline dotted black'), [{ prop: 'text-decoration-color', value: INK }]);
-  assert.deepEqual(sh('text-decoration', 'underline'), []);
+  assert.deepEqual(sh('text-decoration', 'underline'), [{ prop: 'text-decoration-color', value: 'currentcolor' }]);
 });
 
 test('splits a style attribute into declarations with their exact positions', () => {
@@ -330,4 +333,48 @@ test('...but it is still reported as unknown, so the answer is revisited if the 
   sh('background', 'var(--mystery, #fff)', c);
   assert.ok(c.unknown.has('--mystery'));
   assert.equal(c.tally.miss, 1);
+});
+
+test('verbatim: a value that needs no conversion is passed on unchanged, with its urls made absolute', () => {
+  const c = mk();
+  assert.equal(cssvalue.verbatim('transparent', c), 'transparent');
+  assert.equal(cssvalue.verbatim('url(img/a.png)', c), 'url("https://cdn.example.com/css/img/a.png")');
+  assert.equal(cssvalue.verbatim("image-set(url('a.png') 1x, url(\"/b.png\") 2x)", c), 'image-set(url("https://cdn.example.com/css/a.png") 1x, url("https://cdn.example.com/b.png") 2x)');
+  assert.equal(cssvalue.verbatim('url(#gradient)', c), 'url(#gradient)');
+  assert.equal(cssvalue.verbatim('url("data:image/png;base64,AAAA")', c), 'url("data:image/png;base64,AAAA")');
+});
+
+test('a declaration that cannot be given copies resets the copies other declarations of that variable publish', () => {
+  const c = mk({ families: new Map() });
+  cssvalue.variants('--x', '#fff', c); // --x has plain copies somewhere
+  assert.deepEqual(copies('--x', '12px', c), { '--dimsum-b-x': 'initial', '--dimsum-f-x': 'initial', '--dimsum-e-x': 'initial' });
+  assert.deepEqual(copies('--x', 'Canvas', c), { '--dimsum-b-x': 'initial', '--dimsum-f-x': 'initial', '--dimsum-e-x': 'initial' });
+  cssvalue.variants('--y', '0 0% 100%', c); // --y has hsl-component copies somewhere
+  assert.deepEqual(copies('--y', 'var(--gap)', c), { '--dimsum-bh-y': 'initial', '--dimsum-fh-y': 'initial', '--dimsum-eh-y': 'initial' });
+  assert.deepEqual(copies('--never-a-color', '12px', c), {}, 'nothing to reset where nothing was ever published');
+});
+
+test('an alias of a components variable chains to its component copies', () => {
+  const c = mk({ families: new Map() });
+  cssvalue.variants('--blue', '221 83% 53%', c);
+  cssvalue.variants('--bg', '0 0% 100%', c);
+  const out = copies('--bg', 'var(--blue)', c);
+  assert.match(out['--dimsum-bh-bg'], /^var\(--dimsum-bh-blue, okl.*hsl\(var\(--blue\)\).* \/ alpha\)\)$/);
+  assert.deepEqual(Object.keys(out).sort(), ['--dimsum-bh-bg', '--dimsum-eh-bg', '--dimsum-fh-bg']);
+});
+
+test('the caller is told when a variable gains a new kind of copy (earlier declarations may need resets)', () => {
+  const grown = [];
+  const c = mk({ families: new Map(), onFamily: (name, family) => grown.push(`${name}:${family}`) });
+  cssvalue.variants('--x', '12px', c);
+  cssvalue.variants('--x', '#fff', c);
+  cssvalue.variants('--x', '#000', c);
+  cssvalue.variants('--x', '0 0% 100%', c);
+  assert.deepEqual(grown, ['--x:p', '--x:h']);
+});
+
+test('copies can be switched off altogether', () => {
+  const c = mk({ copies: false });
+  assert.match(rw('color', 'var(--text)', c), new RegExp('^' + DYN('var(--text)') + '$'));
+  assert.match(rw('background-color', 'hsl(var(--background))', c), new RegExp('^' + DYN('hsl(var(--background))') + '$'));
 });
