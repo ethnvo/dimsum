@@ -16,6 +16,8 @@
     fetchCss: (url) => send({ type: 'dimsum:css', url }).then((r) => (r && r.ok ? r.text : null)),
     // pixel statistics for an image this page cannot read itself, or null
     analyze: (url) => send({ type: 'dimsum:image', url }).then((r) => (r && r.ok ? r : null)),
+    // a light copy (data: url) of a dark glyph image this page cannot read itself, or null
+    flip: (url, theme) => send({ type: 'dimsum:flip', url, surface: theme.bg.pole, text: theme.fg.hi }).then((r) => (r && r.ok ? r.data : null)),
     // tell the worker what this tab is doing (drives the toolbar icon)
     status: (state) => send({ type: 'dimsum:status', state }),
   };

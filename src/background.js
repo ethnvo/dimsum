@@ -2,7 +2,7 @@
 // other origins), and keeps the toolbar icon and keyboard shortcut working.
 importScripts('shared/color.js', 'shared/settings.js', 'shared/imagestats.js');
 
-const { settings, imagestats } = globalThis.Dimsum;
+const { settings, imagestats, color } = globalThis.Dimsum;
 const MAX_CSS_BYTES = 4 * 1024 * 1024;
 const cssCache = new Map();
 
@@ -54,6 +54,27 @@ async function analyzeImage(url) {
   return result;
 }
 
+// A light copy of a small dark glyph (an icon sprite from another origin), as a data: url.
+async function flipImage(url, surface, text) {
+  const resp = await fetch(url, { credentials: 'omit', redirect: 'follow' });
+  if (!resp.ok) throw new Error(`image ${resp.status}`);
+  const blob = await resp.blob();
+  if (blob.size > 2 * 1024 * 1024) throw new Error('too large for an icon');
+  const bmp = await createImageBitmap(blob);
+  if (Math.max(bmp.width, bmp.height) > 512) throw new Error('too large for an icon');
+  const canvas = new OffscreenCanvas(bmp.width, bmp.height);
+  const pen = canvas.getContext('2d');
+  pen.drawImage(bmp, 0, 0);
+  bmp.close();
+  const pixels = pen.getImageData(0, 0, canvas.width, canvas.height);
+  imagestats.lighten(pixels.data, color.makeTheme({ surface, text }));
+  pen.putImageData(pixels, 0, 0);
+  const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return `data:image/png;base64,${btoa(binary)}`;
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg.type !== 'string' || !msg.type.startsWith('dimsum:')) return false;
   if (msg.type === 'dimsum:css') {
@@ -64,6 +85,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'dimsum:status') {
     if (sender.tab && sender.frameId === 0 && msg.state) showStatus(sender.tab.id, msg.state);
     return false;
+  }
+  if (msg.type === 'dimsum:flip') {
+    if (!sender.tab || !/^https?:/i.test(msg.url || '')) return sendResponse({ ok: false }), false;
+    flipImage(msg.url, Number(msg.surface), Number(msg.text)).then((data) => sendResponse({ ok: true, data }), () => sendResponse({ ok: false }));
+    return true;
   }
   if (msg.type === 'dimsum:image') {
     if (!sender.tab || !/^https?:/i.test(msg.url || '')) return sendResponse({ ok: false }), false;

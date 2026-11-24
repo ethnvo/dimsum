@@ -111,7 +111,16 @@
         if (clip === undefined) clip = style.getPropertyValue('background-clip') === 'text' || style.getPropertyValue('-webkit-background-clip') === 'text';
         if (clip) c = Object.create(ctx, { kind: { value: 'fg' } });
       }
-      const next = cssvalue.rewrite(name, value, c);
+      let next = cssvalue.rewrite(name, value, c);
+      if (next === null && name === 'background-image' && ctx.selector !== false && value.includes('url(')) {
+        // a lone image: a light texture gets a dark wash, a dark icon a light copy (see bgimages.js)
+        const url = cssvalue.soleUrl(value, ctx.baseURL);
+        if (url) {
+          const fix = D.bgimages.fixFor(url, ctx.selector, ctx.onLate);
+          if (fix === undefined) ctx.tally.miss++;
+          else if (fix) next = fix;
+        }
+      }
       if (next !== null) out += `${name}:${next}${prio(style, name)};`;
     }
     return fromShorthands + out;
@@ -141,6 +150,7 @@
       } else {
         // Only cache results that did not depend on something still unsettled.
         const before = ctx.tally.miss + ctx.tally.lossy + ctx.waiting.size;
+        ctx.selector = rule.selectorText;
         const body = genStyle(rule.style, ctx);
         const kids = rule.cssRules && rule.cssRules.length ? genRules(rule.cssRules, ctx) : '';
         t = body || kids ? `${rule.selectorText}{${body}${kids}}` : '';
@@ -158,7 +168,10 @@
     if (is(rule, 'CSSContainerRule')) return wrap(`@container ${rule.conditionText}`, rule, ctx);
     if (is(rule, 'CSSStartingStyleRule')) return wrap('@starting-style', rule, ctx);
     if (is(rule, 'CSSScopeRule')) return rule.start ? wrap(`@scope (${rule.start})${rule.end ? ` to (${rule.end})` : ''}`, rule, ctx) : '';
-    if (is(rule, 'CSSNestedDeclarations')) return genStyle(rule.style, ctx);
+    if (is(rule, 'CSSNestedDeclarations')) {
+      ctx.selector = false;
+      return genStyle(rule.style, ctx);
+    }
     return '';
   }
 
@@ -168,6 +181,7 @@
     if (!INTERESTING.test(key)) return '';
     let any = false;
     let body = '';
+    ctx.selector = false; // keyframes select nothing: no background-image lookups here
     for (const frame of rule.cssRules) {
       const extra = genStyle(frame.style, ctx);
       if (extra) any = true;
@@ -355,7 +369,12 @@
     if (src.disabled) return;
     const media = src.media.mediaText;
     if (PRINT_ONLY.test(media)) return;
-    const ctx = { theme, baseURL: src.href || document.baseURI, varType, unknown: new Set(), waiting: new Set(), tally: { miss: 0, lossy: 0 } };
+    const ctx = { theme, baseURL: src.href || document.baseURI, varType, unknown: new Set(), waiting: new Set(), tally: { miss: 0, lossy: 0 }, selector: null,
+      // a background image was still being looked at: redo this sheet once the answer is in
+      onLate: () => {
+        e.sig = null;
+        scheduleAll();
+      } };
     // (unknown, waiting and tally are shared by reference with the contexts derived from this one)
     let text = '';
     let rules = null;
@@ -496,6 +515,7 @@
   function start(nextTheme) {
     if (active) return setTheme(nextTheme);
     theme = nextTheme;
+    D.bgimages.setTheme(theme);
     active = true;
     base ||= scopes.createSheet(BASE_CSS);
     for (const s of scopes.all()) dirty.add(s);
@@ -519,6 +539,7 @@
     const same = theme && nextTheme.key === theme.key;
     theme = nextTheme;
     if (!active || same) return;
+    D.bgimages.setTheme(theme);
     ruleCache = new Map();
     for (const e of entries.values()) e.sig = null;
     for (const s of scopes.all()) dirty.add(s);

@@ -81,6 +81,29 @@
     idle();
   }
 
+  // ---- PDFs -------------------------------------------------------------------------------------
+  // Chrome shows a PDF through a plugin no extension can style from inside, so all there is to
+  // work with is the outside: invert the whole view (paper dark, ink light), then take the
+  // edge off the viewer's own toolbar, which comes out light.
+  const isPdf = document.contentType === 'application/pdf';
+  let pdfSheet = null;
+  scopes.addProvider((scope) => (kind === 'pdf' && scope === document ? [pdfSheet] : null));
+
+  function syncPdf() {
+    const on = mode !== 'off' && settings.pdf;
+    if (on === active) return;
+    active = on;
+    kind = on ? 'pdf' : null;
+    if (on) {
+      pdfSheet ||= scopes.createSheet(`:root{filter:${D.filtermode.FLIP} brightness(0.85) !important}`);
+      if (!scopes.isRunning()) scopes.start();
+      else scopes.apply(document);
+    } else {
+      scopes.apply(document);
+      idle();
+    }
+  }
+
   // Simple invert is a per-site choice, on by default for a few sites drawn on canvas.
   const wantsFilter = () => site.filter ?? S.FILTER_BY_DEFAULT.includes(topHost);
 
@@ -143,7 +166,7 @@
   // rest is rate limited, and backs off while the answer keeps coming out the same.
   function judge(force) {
     clearTimeout(judgeTimer);
-    if (mode !== 'auto' || !document.body || flips > 6) return;
+    if (isPdf || mode !== 'auto' || !document.body || flips > 6) return;
     if (cssPending()) return;
     const ours = active || veil;
     const now = performance.now();
@@ -198,6 +221,11 @@
     else if (settings.followSystem && !matchMedia('(prefers-color-scheme: dark)').matches) [next, why] = ['off', 'system'];
     else if (site.mode === 'on') next = 'on';
     mode = next;
+    if (isPdf) {
+      hideVeil();
+      syncPdf();
+      return report();
+    }
     if (mode === 'off') {
       deactivate();
       hideVeil();

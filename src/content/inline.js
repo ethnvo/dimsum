@@ -34,6 +34,19 @@
     }
   }
 
+  // An inline background image: ask what it should become; if that is not known yet, come
+  // back to this attribute text when it is.
+  function backgroundFix(value, text) {
+    const url = value.includes('url(') && cssvalue.soleUrl(value, document.baseURI);
+    if (!url) return null;
+    const fix = D.bgimages.fixFor(url, null, () => {
+      if (!active) return;
+      seen.delete(`style=${text}`);
+      styleAttr(text);
+    });
+    return fix || null;
+  }
+
   function styleAttr(text) {
     if (!QUICK.test(text)) return;
     const clipsText = /background-clip\s*:\s*text/i.test(text);
@@ -41,7 +54,8 @@
       if (d.important) continue; // an inline !important cannot be outranked from a stylesheet
       let out = null;
       if (d.prop in PROPS) {
-        const next = cssvalue.rewrite(d.prop, d.value, ctx(clipsText && d.prop === 'background-image' ? 'fg' : undefined));
+        let next = cssvalue.rewrite(d.prop, d.value, ctx(clipsText && d.prop === 'background-image' ? 'fg' : undefined));
+        if (next === null && d.prop === 'background-image') next = backgroundFix(d.value, text);
         if (next !== null) out = `${d.prop}:${next} !important`;
       } else if (cssvalue.isShorthand(d.prop)) {
         const parts = cssvalue.shorthand(d.prop, d.value, ctx(clipsText && d.prop === 'background' ? 'fg' : undefined));

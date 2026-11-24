@@ -76,3 +76,42 @@ test('a dark photo with transparent rounded corners is not mistaken for a glyph'
 test('an empty or fully transparent image is left alone', () => {
   assert.equal(judge(8, 8, () => [0, 0, 0, 0]).kind, 'none');
 });
+
+// ---- turning dark glyph images light (CSS background icons) ------------------------------------
+
+const { color } = globalThis.Dimsum;
+const theme = color.makeTheme();
+const INK = 'rgb(232, 232, 232)'; // black as text, see color.test.js
+
+test('lighten: dark pixels become light, light ones and alpha are left alone', () => {
+  const data = new Uint8ClampedArray([0, 0, 0, 255, 0, 0, 0, 128, 250, 250, 250, 255, 9, 9, 9, 0]);
+  imagestats.lighten(data, theme);
+  assert.deepEqual([...data], [232, 232, 232, 255, 232, 232, 232, 128, 250, 250, 250, 255, 9, 9, 9, 0]);
+});
+
+test('recolorSvg: dark paint attributes become light', () => {
+  const out = imagestats.recolorSvg(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='#000'><path stroke="black" d='M0 0h16v16H0z'/></svg>`, theme);
+  assert.ok(out.includes(`fill='${INK}'`), out);
+  assert.ok(out.includes(`stroke="${INK}"`), out);
+});
+
+test('recolorSvg: an svg that relies on the default black fill gets a light default', () => {
+  const out = imagestats.recolorSvg(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M0 0h16v16H0z'/></svg>`, theme);
+  assert.match(out, new RegExp(`^<svg fill="${INK.replace(/[()]/g, '\\$&')}" `));
+});
+
+test('recolorSvg: paint set through style attributes and <style> blocks is converted too', () => {
+  const out = imagestats.recolorSvg(`<svg xmlns="http://www.w3.org/2000/svg" fill="none"><style>.a{fill:#111;stroke:rgb(0, 0, 0)}</style><path class="a" style="fill: black" d="M0 0"/></svg>`, theme);
+  assert.ok(!/#111|black|rgb\(0, 0, 0\)/.test(out), out);
+  assert.ok(out.includes('fill="none"'), 'none stays none');
+});
+
+test('recolorSvg: leaves none, currentColor, gradients and already-light paint alone', () => {
+  const src = `<svg xmlns="http://www.w3.org/2000/svg" fill="none"><path fill="currentColor" stroke="url(#g)" d="M0 0"/><path fill="#fff" d="M1 1"/></svg>`;
+  assert.equal(imagestats.recolorSvg(src, theme), null, 'nothing to change is reported as null');
+});
+
+test('recolorSvg: does not mistake other attributes for paint', () => {
+  const out = imagestats.recolorSvg(`<svg xmlns="http://www.w3.org/2000/svg" fill="#000" data-fill="#000" viewBox="0 0 1 1"><path fill-rule="evenodd" d="M0 0"/></svg>`, theme);
+  assert.ok(out.includes('data-fill="#000"') && out.includes('fill-rule="evenodd"'), out);
+});

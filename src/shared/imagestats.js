@@ -68,5 +68,44 @@
     return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
   }
 
-  D.imagestats = { measure, classify, fit, SIDE };
+  // ---- making a dark glyph light (for icons used as CSS backgrounds) --------------------------
+
+  // Applies the text conversion to every visible pixel, in place: dark turns light, light stays.
+  function lighten(data, theme) {
+    const seen = new Map();
+    for (let i = 0; i < data.length; i += 4) {
+      if (!data[i + 3]) continue;
+      const key = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
+      let out = seen.get(key);
+      if (!out) {
+        out = color.transform('fg', [data[i], data[i + 1], data[i + 2], 1], theme);
+        if (seen.size < 8192) seen.set(key, out);
+      }
+      data[i] = Math.round(out[0]);
+      data[i + 1] = Math.round(out[1]);
+      data[i + 2] = Math.round(out[2]);
+    }
+  }
+
+  const PAINT_ATTR = /(^|[\s"'])(fill|stroke|stop-color|flood-color|color)(\s*=\s*)(["'])([^"']*)\4/gi;
+  const PAINT_CSS = /(^|[\s;{"'])(fill|stroke|stop-color|flood-color|color)(\s*:\s*)([^;"'}<>!]+)/gi;
+
+  // Same thing for svg source: rewrites its paint colors as text, so the result stays a crisp
+  // vector. Returns the new source, or null when there was nothing to change.
+  function recolorSvg(text, theme) {
+    const convert = (value) => {
+      const rgba = color.parse(value);
+      if (!rgba) return value; // none, currentColor, url(#gradient)...
+      const out = color.transform('fg', rgba, theme);
+      return out === rgba ? value : color.format(out);
+    };
+    let out = text
+      .replace(PAINT_ATTR, (_, pre, name, eq, q, value) => `${pre}${name}${eq}${q}${convert(value)}${q}`)
+      .replace(PAINT_CSS, (_, pre, name, colon, value) => `${pre}${name}${colon}${convert(value)}`);
+    // shapes with no fill at all are black by default
+    if (!/<svg\b[^>]*?\sfill\s*=/i.test(out)) out = out.replace(/<svg\b/i, `<svg fill="${color.format(color.transform('fg', [0, 0, 0, 1], theme))}"`);
+    return out === text ? null : out;
+  }
+
+  D.imagestats = { measure, classify, fit, lighten, recolorSvg, SIDE };
 })();

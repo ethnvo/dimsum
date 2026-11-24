@@ -253,3 +253,13 @@ test('knows which shorthand to look at when a longhand is waiting on a variable'
   assert.deepEqual(cssvalue.shorthandsFor('border-top-color'), ['border-top', 'border-color', 'border']);
   assert.deepEqual(cssvalue.shorthandsFor('width'), []);
 });
+
+test('soleUrl: the absolute url of a background that is exactly one image, else null', () => {
+  const base = 'https://cdn.example.com/css/site.css';
+  assert.equal(cssvalue.soleUrl('url("img/a.png")', base), 'https://cdn.example.com/css/img/a.png');
+  assert.equal(cssvalue.soleUrl('url(/a.png)', base), 'https://cdn.example.com/a.png');
+  assert.equal(cssvalue.soleUrl('url("data:image/svg+xml,%3csvg%3e")', base), 'data:image/svg+xml,%3csvg%3e');
+  assert.equal(cssvalue.soleUrl('url(a.png), url(b.png)', base), null);
+  assert.equal(cssvalue.soleUrl('linear-gradient(red, blue)', base), null);
+  assert.equal(cssvalue.soleUrl('none', base), null);
+});

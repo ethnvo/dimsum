@@ -41,6 +41,7 @@
     if (!settings.enabled) return ['off', 'Dimsum is off everywhere.'];
     if (site.mode === 'off') return ['off', 'Dimsum is off for this site.'];
     if (settings.followSystem && !systemDark.matches) return ['off', 'Waiting for your system to go dark.'];
+    if (state && state.engine === 'pdf') return ['on', 'PDF darkened by inverting it, pictures included.'];
     if (state && state.active) return ['on', 'Darkened by Dimsum.'];
     if (state && state.verdict === 'dark') return ['native', 'Already dark. Dimsum is leaving it alone.'];
     if (!state && asked > 4) return ['off', 'Reload this page to let Dimsum in.'];
@@ -62,6 +63,7 @@
     for (const id of ['surface', 'text', 'imageStrength']) $(id).value = settings[id];
     $('images').checked = settings.images;
     $('followSystem').checked = settings.followSystem;
+    $('pdf').checked = settings.pdf;
     $('filter').checked = site.filter ?? S.FILTER_BY_DEFAULT.includes(host);
 
     const off = !settings.enabled;
@@ -107,6 +109,7 @@
   }
   $('images').addEventListener('change', (e) => saveSettings({ images: e.target.checked }));
   $('followSystem').addEventListener('change', (e) => saveSettings({ followSystem: e.target.checked }));
+  $('pdf').addEventListener('change', (e) => saveSettings({ pdf: e.target.checked }));
   $('filter').addEventListener('change', (e) => saveSite({ filter: e.target.checked }));
 
   chrome.storage.onChanged.addListener((changes, area) => {

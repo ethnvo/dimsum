@@ -29,10 +29,12 @@
     return `img[${attr}="${quote(value)}"]`;
   }
 
-  function ruleFor(sel, verdict) {
+  function ruleFor(sel, verdict, underText) {
     if (verdict.kind === 'glare') {
-      // a fully white image loses `strength` of its brightness, a half-white one about 3/4 of that
-      const b = Math.max(0.3, 1 - strength * (0.5 + 0.5 * verdict.amount));
+      // a fully white image loses `strength` of its brightness, a half-white one about 3/4 of that;
+      // one with text laid over it has to go dark enough for (now light) text to read
+      let b = Math.max(0.3, 1 - strength * (0.5 + 0.5 * verdict.amount));
+      if (underText) b = Math.min(b, 0.38);
       return `${sel}{filter:brightness(${+b.toFixed(2)}) !important}`;
     }
     return `${sel}{filter:invert(0.92) hue-rotate(180deg) !important}`;
@@ -48,7 +50,7 @@
     if (verdict.kind === 'glare' && size < 24) return;
     // Flip a dark glyph only if what is behind it is dark; on a white card it is fine as it is.
     if (verdict.kind === 'glyph' && !(detect.backdropOf(img, D.engine.isActive()) < 0.45)) return;
-    const rule = ruleFor(sel, verdict);
+    const rule = ruleFor(sel, verdict, verdict.kind === 'glare' && textOver(img));
     if (applied.get(sel) === rule) return;
     if (applied.size >= MAX_RULES) applied.clear();
     const fresh = !applied.has(sel);
@@ -62,6 +64,31 @@
       }
     }
     rebuild();
+  }
+
+  // Is text laid out on top of this picture (a hero banner, a card with a caption over it)?
+  // Geometry is enough: text whose box sits inside the picture's box is either over it or hidden.
+  function textOver(img) {
+    const r = img.getBoundingClientRect();
+    if (r.width < 160 || r.height < 80) return false;
+    // climb past wrappers that hold only the picture, to the block that holds its neighbours too
+    let box = img.parentElement;
+    for (let hops = 0; box && hops < 6 && box.childElementCount < 2 && !box.textContent.trim(); hops++) box = box.parentElement;
+    if (!box || box === document.body || box === document.documentElement) return false;
+    const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let chars = 0;
+    for (let n = walker.nextNode(), seen = 0; n && seen < 400; n = walker.nextNode(), seen++) {
+      const text = n.nodeValue.trim();
+      if (text.length < 2) continue;
+      range.selectNodeContents(n);
+      const t = range.getBoundingClientRect();
+      if (!t.width || !t.height) continue;
+      const overlap = Math.max(0, Math.min(t.right, r.right) - Math.max(t.left, r.left)) * Math.max(0, Math.min(t.bottom, r.bottom) - Math.max(t.top, r.top));
+      if (overlap >= 0.5 * t.width * t.height) chars += text.length;
+      if (chars >= 6) return true;
+    }
+    return false;
   }
 
   function measureHere(source, w0, h0) {
@@ -101,6 +128,23 @@
         return r.svg ? fromSvgText(r.svg) : NONE;
       });
     }
+  }
+
+  // The verdict for an image we have no element for (a CSS background).
+  function judgeUrl(url) {
+    let v = verdicts.get(url);
+    if (!v) {
+      v = (async () => {
+        const im = new Image();
+        im.src = url;
+        await im.decode();
+        return analyze(im, url);
+      })().catch(() => NONE);
+      if (verdicts.size > 5000) verdicts.clear();
+      verdicts.set(url, v);
+      v.then((result) => verdicts.set(url, result));
+    }
+    return Promise.resolve(v);
   }
 
   function consider(img) {
@@ -194,5 +238,5 @@
     else if (on && changed) reset();
   }
 
-  D.images = { configure, reset, isActive: () => active };
+  D.images = { configure, reset, judgeUrl, isActive: () => active };
 })();

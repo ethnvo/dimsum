@@ -70,3 +70,30 @@ test('with simple invert the page still tells form controls it is light, so they
   assert.equal(await style(page, 'html', 'color-scheme'), 'normal');
   await page.close();
 });
+
+// ---- PDFs: Chrome's viewer is a plugin we cannot style inside, so the whole view is inverted ----
+
+const pdfPage = (page) => pixel(page, 650, 250); // inside the sheet of paper
+
+test('a PDF is darkened: white paper turns dark', async () => {
+  const page = await open('pdf', 'doc.pdf');
+  await waitFor(async () => (await state(browser, 'pdf.localhost'))?.engine === 'pdf', { message: 'pdf mode' });
+  await waitFor(async () => isDark(await pdfPage(page)), { message: 'pdf paper to turn dark' });
+  await page.close();
+});
+
+test('PDF darkening has its own switch, and "never on this site" covers PDFs too', async () => {
+  const page = await open('pdf-off', 'doc.pdf');
+  await waitFor(async () => (await state(browser, 'pdf-off.localhost'))?.engine === 'pdf', { message: 'pdf mode' });
+  await waitFor(async () => isDark(await pdfPage(page)), { message: 'pdf paper to turn dark' });
+  try {
+    await setStorage(browser, { settings: { pdf: false } });
+    await waitFor(async () => isLight(await pdfPage(page)), { message: 'pdf paper to turn back' });
+  } finally {
+    await setStorage(browser, { settings: {} });
+  }
+  await waitFor(async () => isDark(await pdfPage(page)), { message: 'pdf paper to turn dark again' });
+  await setStorage(browser, { [`s:${server.host('pdf-off')}`]: { mode: 'off' } });
+  await waitFor(async () => isLight(await pdfPage(page)), { message: 'pdf paper to turn back for the site' });
+  await page.close();
+});

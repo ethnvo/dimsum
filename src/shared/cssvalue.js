@@ -189,15 +189,35 @@
     return out;
   }
 
-  function absoluteUrl(k, ctx) {
-    if (!ctx.baseURL) return k.s;
+  // The address inside a url() token, unquoted.
+  function urlText(k) {
     let u = k.s.slice(4, -1).trim();
     if ((u[0] === '"' || u[0] === "'") && u[u.length - 1] === u[0]) u = u.slice(1, -1).replace(/\\(.)/g, '$1');
+    return u;
+  }
+
+  function absoluteUrl(k, ctx) {
+    if (!ctx.baseURL) return k.s;
+    const u = urlText(k);
     if (!u || u[0] === '#') return k.s;
     try {
       return `url("${new URL(u, ctx.baseURL).href.replace(/["\\]/g, '\\$&')}")`;
     } catch {
       return k.s;
+    }
+  }
+
+  // If `value` is exactly one url(...), its absolute address; otherwise null.
+  function soleUrl(value, baseURL) {
+    const parts = solid(scan(value.trim()));
+    if (parts.length !== 1 || parts[0].name !== 'url') return null;
+    const u = urlText(parts[0]);
+    if (!u || u[0] === '#') return null;
+    if (/^data:/i.test(u)) return u;
+    try {
+      return new URL(u, baseURL).href;
+    } catch {
+      return null;
     }
   }
 
@@ -400,5 +420,5 @@
   const shorthandsFor = (longhand) => SHORTHANDS_FOR[longhand] || [];
   const isShorthand = (prop) => prop === 'background' || prop === 'text-decoration' || prop === '-webkit-text-stroke' || prop in BORDER_LIKE || COLOR_LISTS.has(prop);
 
-  D.cssvalue = { PROPS, rewrite, shorthand, parseDeclarations, attrSelector, classify, shorthandsFor, isShorthand, scan };
+  D.cssvalue = { PROPS, rewrite, shorthand, parseDeclarations, attrSelector, classify, shorthandsFor, isShorthand, soleUrl, scan };
 })();
