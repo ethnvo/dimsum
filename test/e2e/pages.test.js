@@ -78,7 +78,7 @@ test('variables resolve per element, and keep working when the page changes them
   await page.close();
 });
 
-test('a literal color and the same color behind a variable come out looking the same', async () => {
+test('a color comes out the same whether it is a literal, behind a variable, or built by the browser', async () => {
   const page = await converted('agree', 'agree.html');
   const worst = await page.evaluate(() => {
     // What the eye gets: the color painted over white and over black. (Reading a translucent
@@ -96,12 +96,14 @@ test('a literal color and the same color behind a variable come out looking the 
     let worst = { diff: 0 };
     window.COLORS.forEach((c, i) => {
       const lit = getComputedStyle(document.querySelector(`.l${i}`));
-      const viaVar = getComputedStyle(document.querySelector(`.v${i}`));
-      for (const prop of ['background-color', 'color', 'border-top-color']) {
-        const a = resolve(lit.getPropertyValue(prop));
-        const b = resolve(viaVar.getPropertyValue(prop));
-        const diff = Math.max(...a.map((v, k) => Math.abs(v - b[k])));
-        if (diff > worst.diff) worst = { diff, color: c, prop, literal: a.join(','), variable: b.join(',') };
+      for (const [how, cls] of [['evaluated by the browser', 'v'], ['read from a precomputed copy', 'w']]) {
+        const other = getComputedStyle(document.querySelector(`.${cls}${i}`));
+        for (const prop of ['background-color', 'color', 'border-top-color']) {
+          const a = resolve(lit.getPropertyValue(prop));
+          const b = resolve(other.getPropertyValue(prop));
+          const diff = Math.max(...a.map((v, k) => Math.abs(v - b[k])));
+          if (diff > worst.diff) worst = { diff, color: c, prop, how, literal: a.join(','), other: b.join(',') };
+        }
       }
     });
     return worst;

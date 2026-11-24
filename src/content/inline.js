@@ -8,7 +8,7 @@
   const { color, cssvalue, scopes } = D;
   const { PROPS } = cssvalue;
 
-  const QUICK = /color|background|border|outline|shadow|fill|stroke|decoration|column-rule/i;
+  const QUICK = /color|background|border|outline|shadow|fill|stroke|decoration|column-rule|--/i;
   const ATTRS = ['style', 'bgcolor', 'text', 'link', 'vlink', 'alink', 'color', 'fill', 'stroke'];
   const SELECTOR = ATTRS.map((a) => `[${a}]`).join(',');
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -20,7 +20,7 @@
   const seen = new Set(); // "attr=value" strings already handled
   const rules = new Set(); // rule texts already in the sheet
 
-  const ctx = (kind) => ({ theme, baseURL: document.baseURI, varType: D.engine.varType, unknown: null, tally: null, kind });
+  const ctx = (kind) => ({ theme, baseURL: document.baseURI, varType: D.engine.varType, noCopies: D.engine.noCopies, unknown: null, tally: null, kind });
   const quote = (s) => s.replace(/["\\]/g, '\\$&').replace(/\n/g, '\\a ');
 
   function add(rule) {
@@ -53,7 +53,11 @@
     for (const d of cssvalue.parseDeclarations(text)) {
       if (d.important) continue; // an inline !important cannot be outranked from a stylesheet
       let out = null;
-      if (d.prop in PROPS) {
+      if (d.prop.startsWith('--')) {
+        // a custom property set inline needs its converted copies set on the same element
+        const copies = cssvalue.variants(d.prop, d.value, ctx());
+        if (copies.length) out = copies.map((c) => `${c.prop}:${c.value} !important`).join(';');
+      } else if (d.prop in PROPS) {
         let next = cssvalue.rewrite(d.prop, d.value, ctx(clipsText && d.prop === 'background-image' ? 'fg' : undefined));
         if (next === null && d.prop === 'background-image') next = backgroundFix(d.value, text);
         if (next !== null) out = `${d.prop}:${next} !important`;

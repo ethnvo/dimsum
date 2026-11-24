@@ -5,8 +5,9 @@
 </head>
 <body>
 <script>
-  // The same colors twice: once as literals (converted ahead of time by the extension) and
-  // once behind a variable (converted by the browser, per element). They must look the same.
+  // The same colors three ways: as literals (converted ahead of time by the extension), inside
+  // an expression only the browser can resolve (converted per element by CSS), and behind a
+  // plain variable (read from a precomputed copy). They must all look the same.
   window.COLORS = ['#ffffff', '#000000', '#f6f8fa', '#eeeeee', '#cccccc', '#999999', '#777777', '#555555', '#333333', '#1e1e1e',
     '#1a73e8', '#0969da', '#d93025', '#2da44e', '#ff9900', '#ffd814', '#8250df', '#1d9bf0', '#25d366', '#0000ee', '#551a8b',
     '#fff8c5', '#ddf4ff', '#ffebe9', '#dafbe1', '#fff3cd', '#cfe2ff', '#f5f0e6', '#64748b', '#0d1117', '#3c1053', '#00ffff',
@@ -14,8 +15,9 @@
   let css = '';
   let html = '';
   COLORS.forEach((c, i) => {
-    css += `.l${i}{background-color:${c};color:${c};border:2px solid ${c}}\n.v${i}{background-color:var(--c);color:var(--c);border:2px solid var(--c)}\n`;
-    html += `<div class="l${i}"></div><div class="v${i}" style="--c:${c}"></div>`;
+    const live = 'color-mix(in srgb, var(--c) 100%, transparent)';
+    css += `.l${i}{background-color:${c};color:${c};border:2px solid ${c}}\n.v${i}{background-color:${live};color:${live};border:2px solid ${live}}\n.w${i}{background-color:var(--c);color:var(--c);border:2px solid var(--c)}\n`;
+    html += `<div class="l${i}"></div><div class="v${i}" style="--c:${c}"></div><div class="w${i}" style="--c:${c}"></div>`;
   });
   const st = document.createElement('style');
   st.textContent = css;

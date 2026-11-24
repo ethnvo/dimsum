@@ -15,7 +15,7 @@
   // come out in svg's default black: they get the text color, unless the svg has explicitly
   // painted parts of its own (then it is a picture, and its black marks are meant to be black).
   const baseCss = (t) =>
-    `:root{color-scheme:dark !important}` +
+    `:root{color-scheme:dark !important;${D.color.formulas(t)}}` +
     `:where(svg:not([fill]):not(:has([fill]:not([fill="none" i]):not([fill="currentColor" i]):not([fill="transparent" i]),[style*="fill"])))` +
     `{fill:${D.color.format(D.color.transform('fg', [0, 0, 0, 1], t))}}`;
   const TWIN = '--dimsum-sh-';
@@ -37,6 +37,7 @@
   const registry = new Map(); // custom property -> what its values look like
   const classMemo = new Map();
   const probed = new Set();
+  const noCopies = new Set(); // custom properties that must not be read through converted copies
   const dirty = new Set();
   const settleListeners = [];
 
@@ -95,7 +96,11 @@
     for (let i = 0, n = style.length; i < n; i++) {
       const name = style[i];
       if (name.charCodeAt(0) === 45 && name.charCodeAt(1) === 45) {
-        if (!name.startsWith(TWIN)) noteDef(name, style.getPropertyValue(name));
+        if (name.startsWith(TWIN)) continue;
+        const value = style.getPropertyValue(name);
+        noteDef(name, value);
+        // publish converted copies next to every color a custom property is given
+        for (const d of cssvalue.variants(name, value, ctx)) out += `${d.prop}:${d.value}${prio(style, name)};`;
         continue;
       }
       if (name === 'color-scheme') {
@@ -188,6 +193,16 @@
     if (is(rule, 'CSSContainerRule')) return wrap(`@container ${rule.conditionText}`, rule, ctx);
     if (is(rule, 'CSSStartingStyleRule')) return wrap('@starting-style', rule, ctx);
     if (is(rule, 'CSSScopeRule')) return rule.start ? wrap(`@scope (${rule.start})${rule.end ? ` to (${rule.end})` : ''}`, rule, ctx) : '';
+    if (is(rule, 'CSSPropertyRule')) {
+      // A registered property that does not inherit cannot have inherited copies standing in for it.
+      if (rule.inherits === false && !noCopies.has(rule.name)) {
+        noCopies.add(rule.name);
+        ruleCache = new Map();
+        for (const e of entries.values()) e.sig = null;
+        scheduleAll();
+      }
+      return '';
+    }
     if (is(rule, 'CSSNestedDeclarations')) {
       ctx.selector = false;
       return genStyle(rule.style, ctx);
@@ -389,7 +404,7 @@
     if (src.disabled) return;
     const media = src.media.mediaText;
     if (PRINT_ONLY.test(media)) return;
-    const ctx = { theme, baseURL: src.href || document.baseURI, varType, unknown: new Set(), waiting: new Set(), tally: { miss: 0, lossy: 0 }, selector: null,
+    const ctx = { theme, baseURL: src.href || document.baseURI, varType, unknown: new Set(), waiting: new Set(), tally: { miss: 0, lossy: 0 }, selector: null, noCopies,
       // a background image was still being looked at: redo this sheet once the answer is in
       onLate: () => {
         e.sig = null;
@@ -586,6 +601,7 @@
     busy: () => pendingCopies > 0,
     whenSettled: (cb) => (active && (pendingCopies || queued) ? settleListeners.push(cb) : cb()),
     varType,
+    noCopies,
     stats: () => ({ ms: Math.round(spent), runs, sheets: entries.size, overrides: textSheets.size }),
     builds: () => builds.slice(),
   };

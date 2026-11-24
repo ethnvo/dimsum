@@ -171,10 +171,30 @@
 
   const memo = new Map();
   const ALPHA_VAR = /^(rgba?|hsla?)\(\s*([^()]*?)\s*[,/]\s*(var\(.*\))\s*\)$/is;
+  const COMPONENTS = /^(rgb|hsl)a?\(\s*var\(\s*(--[^\s,()]+)\s*\)\s*(?:[,/]\s*(.+?)\s*)?\)$/is;
+  const SAFE_NAME = /^--[\w-]+$/;
+
+  // ---- converted copies of custom properties -------------------------------------------------
+  // Asking the browser to convert a color costs real time on every element that uses it. So
+  // wherever a custom property is *given* a color, we publish converted copies beside it
+  // (see `variants`), and a use of var(--x) reads the copy, falling back to the on-the-fly
+  // conversion only when there is none:  var(--dimsum-b-x, <convert var(--x)>).
+  // Copies: --dimsum-<b|f|e>-x for backgrounds / text / edges; --dimsum-<b|f|e><h|r>-x when --x
+  // holds bare components meant for hsl(var(--x)) or rgb(var(--x)).
+
+  const copyName = (kind, name, wrapper = '') => `--dimsum-${color.LETTER[kind]}${wrapper}-${name.slice(2)}`;
+  const hasCopy = (name, ctx) => SAFE_NAME.test(name) && !(ctx.noCopies && ctx.noCopies.has(name));
+
+  // A substitution token (var(), env(), ...) in a place where it stands for one color.
+  function useVar(kind, k, ctx) {
+    const name = varName(k);
+    const live = color.cssExpr(kind, k.s);
+    return name && hasCopy(name, ctx) ? `var(${copyName(kind, name)}, ${live})` : live;
+  }
 
   // `s` is one complete <color>. Returns its replacement, or `s` itself when nothing should change.
   function convertColor(kind, s, ctx) {
-    const key = `${ctx.theme.key}|${kind}|${s}`;
+    const key = `${ctx.theme.key}|${kind}|${ctx.noCopies ? ctx.noCopies.size : 0}|${s}`;
     const hit = memo.get(key);
     if (hit !== undefined) return hit;
     let out = s;
@@ -187,16 +207,55 @@
     } else {
       const m = ALPHA_VAR.exec(s);
       const base = m && color.parse(`${m[1].replace(/a$/i, '')}(${m[2]})`);
+      const parts = base ? null : solid(scan(s));
+      const comp = base ? null : COMPONENTS.exec(s);
       if (base) {
+        // literal color, variable alpha: convert now, keep the alpha
         const t = color.transform(kind, base, ctx.theme);
         if (t !== base) out = `rgb(${Math.round(t[0])} ${Math.round(t[1])} ${Math.round(t[2])} / ${m[3]})`;
+      } else if (parts.length === 1 && isSubst(parts[0])) {
+        out = useVar(kind, parts[0], ctx);
+      } else if (comp && hasCopy(comp[2], ctx) && (!comp[3] || !scan(comp[3]).some((k) => k.t === 'sep' && k.s === ','))) {
+        // hsl(var(--x)) or rgba(var(--x), a): components in a variable
+        const fn = comp[1].toLowerCase();
+        const opaque = `var(${copyName(kind, comp[2], fn[0])}, ${color.cssExpr(kind, `${fn}(var(${comp[2]}))`)})`;
+        out = comp[3] ? `rgb(from ${opaque} r g b / ${comp[3]})` : opaque;
       } else {
-        out = color.cssExpr(kind, s, ctx.theme);
+        out = color.cssExpr(kind, s);
       }
     }
     if (memo.size > 20000) memo.clear();
     memo.set(key, out);
     return out;
+  }
+
+  const KINDS = ['bg', 'fg', 'border'];
+  const HSL_PARTS = /^[+-]?[\d.]+(?:deg|turn|rad|grad)?(?:\s*,\s*|\s+)[\d.]+%(?:\s*,\s*|\s+)[\d.]+%$/i;
+  const RGB_PARTS = /^(\d{1,3})(?:\s*,\s*|\s+)(\d{1,3})(?:\s*,\s*|\s+)(\d{1,3})$/;
+
+  // The converted copies to declare wherever `name: value` is declared.
+  function variants(name, value, ctx) {
+    if (!SAFE_NAME.test(name) || name.startsWith('--dimsum-')) return [];
+    const v = value.trim();
+    const low = v.toLowerCase();
+    if (WIDE.has(low)) return KINDS.map((kind) => ({ prop: copyName(kind, name), value: low }));
+    const cls = classify(v);
+    if (cls === 'color') return KINDS.map((kind) => ({ prop: copyName(kind, name), value: convertColor(kind, v, ctx) }));
+    if (cls !== 'other') {
+      // --a: var(--b): chain to b's copy
+      const k = solid(scan(v))[0];
+      if (substType(k, ctx) === false) return [];
+      return KINDS.map((kind) => ({ prop: copyName(kind, name), value: useVar(kind, k, ctx) }));
+    }
+    let wrapper = null;
+    let rgba = null;
+    if (HSL_PARTS.test(v)) [wrapper, rgba] = ['h', color.parse(`hsl(${v})`)];
+    else {
+      const m = RGB_PARTS.exec(v);
+      if (m && m.slice(1).every((x) => Number(x) <= 255)) [wrapper, rgba] = ['r', color.parse(`rgb(${v})`)];
+    }
+    if (!rgba) return [];
+    return KINDS.map((kind) => ({ prop: copyName(kind, name, wrapper), value: color.format(color.transform(kind, rgba, ctx.theme)) }));
   }
 
   // The address inside a url() token, unquoted.
@@ -249,7 +308,7 @@
           out += s;
           continue; // an absolutized url alone is not a reason to emit anything
         } else if (isSubst(k) && (all || substType(k, ctx) === true)) {
-          s = color.cssExpr(kind, k.s, ctx.theme);
+          s = useVar(kind, k, ctx);
         }
       }
       if (s !== k.s) changed = true;
@@ -275,7 +334,7 @@
       const parts = solid(tokens);
       if (parts.length !== 1) return null;
       const k = parts[0];
-      if (isSubst(k)) return substType(k, ctx) === true ? color.cssExpr(kind, k.s, ctx.theme) : null;
+      if (isSubst(k)) return substType(k, ctx) === true ? useVar(kind, k, ctx) : null;
       if (!isColorLiteral(k)) return null;
       const out = convertColor(kind, k.s, ctx);
       return out === k.s ? null : out;
@@ -317,7 +376,7 @@
         if (c !== lit.s) out.push({ prop: 'background-color', value: c });
       } else {
         const subs = last.filter(isSubst).filter((k) => substType(k, ctx) === true);
-        if (subs.length) out.push({ prop: 'background-color', value: color.cssExpr('bg', subs[subs.length - 1].s, ctx.theme) });
+        if (subs.length) out.push({ prop: 'background-color', value: useVar('bg', subs[subs.length - 1], ctx) });
       }
       if (layers.length === 1) {
         const grad = parts.find((k) => k.t === 'fn' && IMAGE_FNS.has(k.name));
@@ -353,7 +412,7 @@
       }
     }
     if (pick) {
-      out.push({ prop: target, value: color.cssExpr(kind, pick.s, ctx.theme) });
+      out.push({ prop: target, value: useVar(kind, pick, ctx) });
     } else {
       for (const k of subs) {
         const name = varName(k);
@@ -430,5 +489,5 @@
   const shorthandsFor = (longhand) => SHORTHANDS_FOR[longhand] || [];
   const isShorthand = (prop) => prop === 'background' || prop === 'text-decoration' || prop === '-webkit-text-stroke' || prop in BORDER_LIKE || COLOR_LISTS.has(prop);
 
-  D.cssvalue = { PROPS, rewrite, shorthand, parseDeclarations, attrSelector, classify, shorthandsFor, isShorthand, soleUrl, scan };
+  D.cssvalue = { PROPS, rewrite, shorthand, variants, parseDeclarations, attrSelector, classify, shorthandsFor, isShorthand, soleUrl, scan };
 })();

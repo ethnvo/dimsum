@@ -50,9 +50,11 @@ rule wins; the winner's converted twin sits right behind it.
 
 - Colors are converted in OKLCH, so "lightness" means what the eye sees. Dark backgrounds
   and light text pass through unchanged, which is why a half-dark page comes out right.
-- Literal colors are converted ahead of time. Colors that depend on `var()` are wrapped in a
-  CSS relative-color expression the browser evaluates per element, so design tokens that
-  change at runtime keep working.
+- Literal colors are converted ahead of time. For CSS variables, a converted copy is
+  published next to each place a variable is given a color, and uses of `var(--x)` read the
+  copy; anything only the browser can resolve (`color-mix()`, colors assembled from several
+  variables) is wrapped in a CSS relative-color expression it evaluates per element. Either
+  way design tokens that change at runtime keep working.
 - Inline styles and old color attributes get rules keyed on the attribute text itself
   (`[style*=";background-color: rgb(255, 255, 255);"]`), images get rules keyed on their
   `src`.
@@ -81,6 +83,7 @@ npm test            # unit tests: color math, CSS value rewriting, image classif
 npm run test:e2e    # browser tests against the fixture pages, headless
 node scripts/shots.js --scheme=dark https://example.com   # screenshot real sites into .shots/
 node scripts/probe.js <url> '<js>'                         # evaluate something on a converted page
+node scripts/bench.js                                      # main-thread cost on a heavy synthetic page
 npm run icons       # regenerate icons/
 ```
 

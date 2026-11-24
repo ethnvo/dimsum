@@ -14,10 +14,19 @@ const INK = 'rgb(232, 232, 232)'; // black as text
 const types = { '--surface': true, '--gap': false };
 const mk = (extra = {}) => ({ theme, baseURL: 'https://cdn.example.com/css/site.css', varType: (n) => types[n], unknown: new Set(), ...extra });
 const rw = (prop, value, c = mk()) => cssvalue.rewrite(prop, value, c);
-// A browser-evaluated conversion wrapped around `origin` (the exact formula is checked in the browser tests).
+// How a value that depends on the page shows up in our output:
+//   DYN(origin)      - a conversion the browser evaluates, wrapped around `origin`
+//                      (the exact formula is checked in the browser tests)
+//   a plain var(--x) - first tries the converted copy we publish next to --x's definition,
+//                      var(--dimsum-<b|f|e>-x, DYN(var(--x)))
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const browserExpr = (origin) => new RegExp('^okl(ab|ch)\\(from (oklab\\(from )?' + esc(origin) + ' .+ / alpha\\)$');
-const wraps = (text, origin) => new RegExp('^okl(ab|ch)\\(from (oklab\\(from )?' + esc(origin) + ' ').test(text);
+const DYN = (origin) => 'okl(?:ab|ch)\\(from (?:oklab\\(from )?' + esc(origin) + ' .+ / alpha\\)';
+const viaCopy = (origin) => {
+  const name = /^var\(\s*--([^\s,)]+)/.exec(origin);
+  return name ? 'var\\(--dimsum-[bfe]-' + esc(name[1]) + ', ' + DYN(origin) + '\\)' : DYN(origin);
+};
+const browserExpr = (origin) => new RegExp('^' + viaCopy(origin) + '$');
+const wraps = (text, origin) => new RegExp('^' + viaCopy(origin).replace(/ \.\+ \/ alpha.*$/, ' ')).test(text);
 
 test('converts a literal color to a literal color', () => {
   assert.equal(rw('background-color', 'rgb(255, 255, 255)'), SURFACE);
@@ -45,14 +54,54 @@ test('hands a variable to the browser, wrapped in the conversion', () => {
 });
 
 test('hands colors built out of variables to the browser whole', () => {
-  assert.match(rw('background-color', 'rgba(var(--rgb), 0.5)'), browserExpr('rgba(var(--rgb), 0.5)'));
-  assert.match(rw('color', 'hsl(var(--foreground))'), browserExpr('hsl(var(--foreground))'));
+  assert.match(rw('background-color', 'rgb(var(--r), var(--g), 0)'), browserExpr('rgb(var(--r), var(--g), 0)'));
+  assert.match(rw('color', 'hsl(var(--h) 50% 40%)'), browserExpr('hsl(var(--h) 50% 40%)'));
+});
+
+test('a plain variable is read through its precomputed converted copy, with the browser as fallback', () => {
+  assert.match(rw('background-color', 'var(--bg)'), new RegExp('^var\\(--dimsum-b-bg, ' + DYN('var(--bg)') + '\\)$'));
+  assert.match(rw('color', 'var(--bg)'), new RegExp('^var\\(--dimsum-f-bg, ' + DYN('var(--bg)') + '\\)$'));
+  assert.match(rw('border-top-color', 'var(--bg, #fff)'), new RegExp('^var\\(--dimsum-e-bg, ' + DYN('var(--bg, #fff)') + '\\)$'));
+});
+
+test('"components in a variable" (hsl(var(--x)), rgba(var(--x), a)) read a converted copy too', () => {
+  assert.match(rw('background-color', 'hsl(var(--background))'), new RegExp('^var\\(--dimsum-bh-background, ' + DYN('hsl(var(--background))') + '\\)$'));
+  assert.match(rw('color', 'rgb(var(--ink))'), new RegExp('^var\\(--dimsum-fr-ink, ' + DYN('rgb(var(--ink))') + '\\)$'));
+  // the alpha is applied on top of the converted copy
+  assert.match(rw('background-color', 'hsl(var(--background) / 0.5)'), new RegExp('^rgb\\(from var\\(--dimsum-bh-background, ' + DYN('hsl(var(--background))') + '\\) r g b / 0\\.5\\)$'));
+  assert.match(rw('background-color', 'rgba(var(--rgb), var(--a))'), new RegExp('^rgb\\(from var\\(--dimsum-br-rgb, ' + DYN('rgb(var(--rgb))') + '\\) r g b / var\\(--a\\)\\)$'));
+});
+
+const copies = (name, value, c = mk()) => Object.fromEntries(cssvalue.variants(name, value, c).map((d) => [d.prop, d.value]));
+
+test('where a variable is given a color, converted copies are published for each use', () => {
+  assert.deepEqual(copies('--bg', '#fff'), { '--dimsum-b-bg': SURFACE, '--dimsum-f-bg': '#fff', '--dimsum-e-bg': EDGE });
+  assert.deepEqual(copies('--ink', ' rgb(0, 0, 0) '), { '--dimsum-b-ink': 'rgb(0, 0, 0)', '--dimsum-f-ink': INK, '--dimsum-e-ink': 'rgb(0, 0, 0)' });
+});
+
+test('copies follow aliases, components and resets', () => {
+  const alias = copies('--panel', 'var(--surface)');
+  assert.match(alias['--dimsum-b-panel'], new RegExp('^var\\(--dimsum-b-surface, ' + DYN('var(--surface)') + '\\)$'));
+  assert.equal(Object.keys(alias).length, 3);
+  assert.deepEqual(copies('--background', '0 0% 100%'), { '--dimsum-bh-background': SURFACE, '--dimsum-fh-background': 'rgb(255, 255, 255)', '--dimsum-eh-background': EDGE });
+  assert.deepEqual(copies('--rgb', '255, 255, 255'), { '--dimsum-br-rgb': SURFACE, '--dimsum-fr-rgb': 'rgb(255, 255, 255)', '--dimsum-er-rgb': EDGE });
+  assert.deepEqual(copies('--bg', 'initial'), { '--dimsum-b-bg': 'initial', '--dimsum-f-bg': 'initial', '--dimsum-e-bg': 'initial' });
+  assert.match(copies('--mix', 'color-mix(in srgb, var(--a), white)')['--dimsum-b-mix'], new RegExp('^' + DYN('color-mix(in srgb, var(--a), white)') + '$'));
+});
+
+test('no copies for things that are not colors, or for our own properties', () => {
+  assert.deepEqual(copies('--gap', '4px'), {});
+  assert.deepEqual(copies('--font', 'Inter, sans-serif'), {});
+  assert.deepEqual(copies('--space', 'var(--gap)'), {}, 'alias of a known non-color');
+  assert.deepEqual(copies('--dimsum-b-bg', '#fff'), {});
+  assert.deepEqual(copies('--sizes', '1200 800 600'), {}, 'three numbers that cannot be an rgb triple');
 });
 
 test('hands color functions it cannot compute itself to the browser', () => {
-  for (const v of ['color-mix(in srgb, red, white)', 'oklch(0.9 0.05 200)', 'light-dark(white, black)', 'color(display-p3 1 1 1)', 'rgb(from red r g b)']) {
+  for (const v of ['color-mix(in srgb, red, white)', 'lab(90% 0 0)', 'light-dark(white, black)', 'color(display-p3 1 1 1)', 'rgb(from red r g b)']) {
     assert.match(rw('background-color', v), browserExpr(v), v);
   }
+  assert.match(rw('background-color', 'oklch(0.9 0.05 200)'), /^rgb\(\d+, \d+, \d+\)$/, 'oklch literals are computed here');
 });
 
 test('converts the color now but keeps a variable alpha (utility-class pattern)', () => {
@@ -102,7 +151,7 @@ test('folds light shadow rings down and keeps dark shadows', () => {
 test('inside a list, only variables known to be colors are wrapped', () => {
   const c = mk();
   const out = rw('box-shadow', '0 0 0 var(--gap) #fff, 0 0 0 4px var(--surface)', c);
-  assert.ok(out.startsWith(`0 0 0 var(--gap) ${EDGE}, 0 0 0 4px okl`) && out.includes('(from var(--surface) '), out);
+  assert.ok(out.startsWith(`0 0 0 var(--gap) ${EDGE}, 0 0 0 4px var(--dimsum-e-surface, okl`) && out.includes('(from var(--surface) '), out);
   assert.equal(c.unknown.size, 0);
 });
 
@@ -204,7 +253,7 @@ test('background shorthand: a lone variable is only wrapped once it is known to 
 test('background shorthand: variables inside a gradient', () => {
   const [d] = sh('background', 'linear-gradient(var(--surface), #fff)');
   assert.equal(d.prop, 'background-image');
-  assert.ok(d.value.startsWith('linear-gradient(okl') && d.value.includes('(from var(--surface) ') && d.value.endsWith(`, ${SURFACE})`), d.value);
+  assert.ok(d.value.startsWith('linear-gradient(var(--dimsum-b-surface, okl') && d.value.includes('(from var(--surface) ') && d.value.endsWith(`, ${SURFACE})`), d.value);
 });
 
 test('text-decoration shorthand', () => {
@@ -273,7 +322,7 @@ test('an undefined variable whose fallback is a color is treated as a color', ()
   assert.equal(sh('border', 'var(--mystery, 1px solid #ccc)').length, 0, 'a fallback that is not a single color proves nothing');
   assert.deepEqual(sh('background', 'var(--mystery, var(--gap))'), []);
   assert.deepEqual(sh('background', 'var(--mystery, url(a.png))'), []);
-  assert.match(rw('box-shadow', '0 0 0 1px var(--mystery, #fff)'), /^0 0 0 1px okl/);
+  assert.match(rw('box-shadow', '0 0 0 1px var(--mystery, #fff)'), /^0 0 0 1px var\(--dimsum-e-mystery, okl/);
 });
 
 test('...but it is still reported as unknown, so the answer is revisited if the variable turns up', () => {

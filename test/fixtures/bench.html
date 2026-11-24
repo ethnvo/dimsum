@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Benchmark page</title>
+<script>
+  // A deliberately heavy light-theme page: thousands of color rules (literal and var()),
+  // a big DOM, inline styles. Deterministic, so runs can be compared.
+  const RULES = 4000, NODES = 7000, VARS = 200;
+  let css = ':root{';
+  for (let i = 0; i < VARS; i++) css += `--c${i}:hsl(${(i * 37) % 360} ${20 + (i % 5) * 15}% ${88 - (i % 9) * 9}%);`;
+  css += '}body{background:#fff;color:#111;margin:0;font:13px/1.3 sans-serif}.cell{display:inline-block;width:60px;height:18px;border:1px solid #ddd;overflow:hidden}';
+  for (let i = 0; i < RULES; i++) {
+    const v = i % 5 < 2;
+    const bg = v ? `var(--c${i % VARS})` : `hsl(${(i * 53) % 360} ${10 + (i % 7) * 12}% ${96 - (i % 6) * 7}%)`;
+    const fg = v ? `var(--c${(i * 7) % VARS})` : `hsl(${(i * 11) % 360} 30% ${12 + (i % 5) * 6}%)`;
+    css += `.r${i}{background:${bg};color:${fg};border-color:${v ? `var(--c${(i * 3) % VARS})` : '#ccd'}}.r${i}:hover{background:#eef;box-shadow:0 1px 2px rgba(0,0,0,.2)}`;
+  }
+  const st = document.createElement('style');
+  st.textContent = css;
+  document.head.append(st);
+  document.addEventListener('DOMContentLoaded', () => {
+    let html = '';
+    for (let i = 0; i < NODES; i++) html += `<span class="cell r${(i * 13) % RULES}"${i % 25 === 0 ? ` style="background-color:hsl(${i % 360} 60% 92%)"` : ''}>${i}</span>`;
+    document.body.innerHTML = html;
+    // a little ongoing activity, like a live page
+    let n = 0;
+    setInterval(() => { document.body.classList.toggle('tick'); document.body.firstElementChild.textContent = String(n++); }, 500);
+  });
+</script>
+</head>
+<body></body>
+</html>

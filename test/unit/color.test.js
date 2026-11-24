@@ -46,6 +46,15 @@ test('parses the literal color syntaxes a stylesheet serializes to', () => {
   assert.deepEqual(color.parse('hsl(0 0% 50% / 0.5)').map((v) => Math.round(v * 100) / 100), [127.5, 127.5, 127.5, 0.5]);
 });
 
+test('parses oklch() and oklab() literals (what modern design tokens are written in)', () => {
+  const near = (got, want) => got && got.length === 4 && got.every((v, i) => Math.abs(v - want[i]) <= (i === 3 ? 0.005 : 1));
+  assert.ok(near(color.parse('oklch(1 0 0)'), [255, 255, 255, 1]), String(color.parse('oklch(1 0 0)')));
+  assert.ok(near(color.parse('oklch(62.8% 0.2577 29.23)'), [255, 0, 0, 1]), String(color.parse('oklch(62.8% 0.2577 29.23)')));
+  assert.ok(near(color.parse('oklch(0.452 0.3132 264.05deg / 50%)'), [0, 0, 255, 0.5]), String(color.parse('oklch(0.452 0.3132 264.05deg / 50%)')));
+  assert.ok(near(color.parse('oklab(0.628 0.2249 0.1258 / 0.25)'), [255, 0, 0, 0.25]), String(color.parse('oklab(0.628 0.2249 0.1258 / 0.25)')));
+  for (const v of ['oklch(0.7 0.1 none)', 'oklch(from red l c h)', 'oklch(var(--l) 0.1 20)', 'oklch(0.7 0.1)']) assert.equal(color.parse(v), null, v);
+});
+
 test('refuses values it cannot resolve without the page', () => {
   for (const v of ['var(--x)', 'rgb(var(--r), 0, 0)', 'currentcolor', 'transparent', 'color-mix(in srgb, red, blue)', 'notacolor', '12px', '', 'rgb(calc(1 + 2) 0 0)']) {
     assert.equal(color.parse(v), null, v);

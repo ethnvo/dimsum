@@ -121,6 +121,40 @@
     return [(r + m) * 255, (g + m) * 255, (b + m) * 255, alpha];
   }
 
+  // oklch(L C H) / oklab(L a b): percentages are of 1 for L and of 0.4 for C, a, b.
+  function parseOkFn(name, inner) {
+    const split = splitArgs(inner);
+    if (!split) return null;
+    const [parts, alphaText] = split;
+    const num = (p, full) => {
+      const pct = p.endsWith('%');
+      const n = pct ? p.slice(0, -1) : p;
+      return NUM.test(n) ? (pct ? (parseFloat(n) / 100) * full : parseFloat(n)) : null;
+    };
+    const L = num(parts[0], 1);
+    const alpha = parseAlpha(alphaText);
+    if (L === null || alpha === null) return null;
+    let C, H;
+    if (name === 'oklch') {
+      C = num(parts[1], 0.4);
+      const hm = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|rad|grad|turn)?$/i.exec(parts[2]);
+      if (C === null || !hm) return null;
+      H = parseFloat(hm[1]);
+      const unit = (hm[2] || 'deg').toLowerCase();
+      if (unit === 'rad') H = (H * 180) / Math.PI;
+      else if (unit === 'grad') H *= 0.9;
+      else if (unit === 'turn') H *= 360;
+    } else {
+      const a = num(parts[1], 0.4);
+      const b = num(parts[2], 0.4);
+      if (a === null || b === null) return null;
+      C = Math.hypot(a, b);
+      H = (Math.atan2(b, a) * 180) / Math.PI;
+    }
+    const [r, g, bl] = fromOklch(clamp(L, 0, 1), Math.max(0, C), H);
+    return [r, g, bl, alpha];
+  }
+
   // Parses a self-contained color literal to [r, g, b, a] (0-255, alpha 0-1).
   // Returns null for anything that needs the page to resolve (var(), currentcolor, color-mix(), ...).
   function parse(text) {
@@ -128,8 +162,8 @@
     const s = text.trim().toLowerCase();
     if (!s) return null;
     if (s[0] === '#') return parseHex(s);
-    const fn = /^(rgba?|hsla?)\((.*)\)$/s.exec(s);
-    if (fn) return fn[1][0] === 'r' ? parseRgbFn(fn[2]) : parseHslFn(fn[2]);
+    const fn = /^(rgba?|hsla?|oklch|oklab)\((.*)\)$/s.exec(s);
+    if (fn) return fn[1][0] === 'r' ? parseRgbFn(fn[2]) : fn[1][0] === 'h' ? parseHslFn(fn[2]) : parseOkFn(fn[1], fn[2]);
     const named = NAMED[s];
     return named ? named.slice() : null;
   }
@@ -211,22 +245,37 @@
 
   const n = (v) => String(+v.toFixed(4));
 
-  // The same transform as a CSS expression around any <color>, evaluated by the browser.
+  const LETTER = { bg: 'b', fg: 'f', border: 'e' };
+
+  // The same transform as CSS the browser evaluates, for colors only it can resolve.
   // Chrome throws the hue away when it converts a faintly tinted gray to OKLCH (and would
   // then tint it pink), so the color first goes through OKLab with its a/b multiplied by 100:
-  // inside the expression `c` is 100x the real chroma and the hue is always well defined.
-  function cssExpr(kind, origin, theme) {
-    let L, C;
-    if (kind === 'fg') {
-      const p = theme.fg;
-      L = `max(l, ${n(p.hi)} - ${n(p.slope)} * l + ${n(p.chroma / 100)} * c)`;
-      C = `min(c, max(c * (1 - ${L}) / max(1 - l, 0.001), 56 * (1 - ${L})))`;
-    } else {
-      const p = theme[kind];
-      L = `min(l, ${n(p.cap)} + clamp(0, c - 2.5, 5) * ${n(p.gain / 100)} - max(0, l - 0.7) * 0.35, ${n(p.pole)} + ${n(p.slope)} * (1 - l) + 0.012 * c)`;
-      C = `min(c, max(c * ${L} / max(l, 0.001), 17 * ${L}))`;
+  // inside the formulas `c` is 100x the real chroma and the hue is always well defined.
+  //
+  // The formulas themselves live once, in custom properties on the root (see `formulas`);
+  // each use is just the short wrapper below. That keeps generated stylesheets small.
+  function cssExpr(kind, origin) {
+    const k = LETTER[kind];
+    return `oklch(from oklab(from ${origin} l calc(a * 100) calc(b * 100) / alpha) var(--dimsum-L${k}) var(--dimsum-C${k}) h / alpha)`;
+  }
+
+  // Declarations defining --dimsum-L<k> / --dimsum-C<k> for the theme.
+  function formulas(theme) {
+    let out = '';
+    for (const kind of ['bg', 'border', 'fg']) {
+      let L, C;
+      if (kind === 'fg') {
+        const p = theme.fg;
+        L = `max(l, ${n(p.hi)} - ${n(p.slope)} * l + ${n(p.chroma / 100)} * c)`;
+        C = `min(c, max(c * (1 - ${L}) / max(1 - l, 0.001), 56 * (1 - ${L})))`;
+      } else {
+        const p = theme[kind];
+        L = `min(l, ${n(p.cap)} + clamp(0, c - 2.5, 5) * ${n(p.gain / 100)} - max(0, l - 0.7) * 0.35, ${n(p.pole)} + ${n(p.slope)} * (1 - l) + 0.012 * c)`;
+        C = `min(c, max(c * ${L} / max(l, 0.001), 17 * ${L}))`;
+      }
+      out += `--dimsum-L${LETTER[kind]}:${L};--dimsum-C${LETTER[kind]}:calc(${C} / 100);`;
     }
-    return `oklch(from oklab(from ${origin} l calc(a * 100) calc(b * 100) / alpha) ${L} calc(${C} / 100) h / alpha)`;
+    return out;
   }
 
   function format(rgba) {
@@ -235,5 +284,5 @@
     return a === undefined || a >= 1 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${+a.toFixed(3)})`;
   }
 
-  D.color = { parse, toOklch, fromOklch, makeTheme, transform, cssExpr, format, NAMED, DEFAULT_SURFACE, DEFAULT_TEXT };
+  D.color = { parse, toOklch, fromOklch, makeTheme, transform, cssExpr, formulas, format, NAMED, LETTER, DEFAULT_SURFACE, DEFAULT_TEXT };
 })();

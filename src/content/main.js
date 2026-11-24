@@ -301,20 +301,42 @@
 
   // Moments worth a look: the body appearing, stylesheets arriving, the page finishing, and
   // anything that smells like a theme switch (attributes changing on <html> or <body>).
+  // A theme switch nearly always shows up as a class or attribute on <html> or <body> with a
+  // telling name. Anything else changing there (modal-open, scroll states...) is probably
+  // noise: still worth a look, but only once in a long while.
+  const THEMEISH = /dark|light|night|theme|mode|scheme|black|dim|contrast|invert/i;
+  const themeWatch = new MutationObserver((records) => {
+    let likely = false;
+    for (const r of records) {
+      const name = r.attributeName || '';
+      const now = r.target.getAttribute(name) || '';
+      const was = r.oldValue || '';
+      if (name === 'class') {
+        const a = new Set(was.split(/\s+/));
+        const b = new Set(now.split(/\s+/));
+        for (const t of b) if (!a.has(t) && THEMEISH.test(t)) likely = true;
+        for (const t of a) if (!b.has(t) && THEMEISH.test(t)) likely = true;
+      } else if (name === 'style') {
+        likely ||= /background|color/i.test(was + now);
+      } else {
+        likely ||= THEMEISH.test(name) || THEMEISH.test(was) || THEMEISH.test(now);
+      }
+    }
+    if (likely) judgeSoon();
+    else if (performance.now() - lastJudge > 10000) judgeSoon(1000);
+  });
+  const watchTheme = () => {
+    themeWatch.observe(document.documentElement, { attributes: true, attributeOldValue: true });
+    themeWatch.observe(document.body, { attributes: true, attributeOldValue: true });
+  };
   const early = new MutationObserver(() => {
     if (!document.body) return;
     early.disconnect();
-    themeWatch.observe(document.documentElement, { attributes: true });
-    themeWatch.observe(document.body, { attributes: true });
+    watchTheme();
     judge(true);
   });
-  const themeWatch = new MutationObserver(() => judgeSoon());
-  if (document.body) {
-    themeWatch.observe(document.documentElement, { attributes: true });
-    themeWatch.observe(document.body, { attributes: true });
-  } else {
-    early.observe(document, { childList: true, subtree: true });
-  }
+  if (document.body) watchTheme();
+  else early.observe(document, { childList: true, subtree: true });
   document.addEventListener('load', (ev) => {
     if (!ev.target || ev.target.nodeName !== 'LINK') return;
     if (!loaded && !verdict) judge(true);
@@ -324,14 +346,14 @@
     if (ev.target && ev.target.nodeName === 'LINK') liftVeil();
   }, true);
   document.addEventListener('DOMContentLoaded', () => {
-    judge(true);
+    judge(!verdict);
     liftVeil();
   }, { once: true });
   const onLoad = () => {
     loaded = true;
-    judge(true);
+    judge(!verdict);
     liftVeil();
-    setTimeout(() => judge(true), 2000); // apps that paint after load
+    setTimeout(() => judge(!verdict), 2000); // apps that paint after load
   };
   if (loaded) onLoad();
   else window.addEventListener('load', onLoad, { once: true });
