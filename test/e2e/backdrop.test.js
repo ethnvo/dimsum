@@ -45,6 +45,13 @@ test('a bright picture with text laid over it is dimmed much further, so the tex
   await page.close();
 });
 
+test('words that are laid over a bright picture a moment after it appeared still get it dimmed enough to read them', { timeout: 40000 }, async () => {
+  const page = await open();
+  const f = await untilStyle(page, '#late-img', 'filter', (v) => /^brightness\(/.test(v) && brightness(v) <= 0.4, { timeout: 12000, message: 'the picture to go properly dark once words lie on it' });
+  assert.ok(brightness(f) <= 0.4, f);
+  await page.close();
+});
+
 test('text that brings its own backing (a tooltip, a caption chip) does not get the picture dimmed further', async () => {
   const page = await open();
   const b = brightness(await untilStyle(page, '#chip-img', 'filter', (f) => brightness(f) < 1));

@@ -28,6 +28,9 @@
 <body>
 <div class="hero"><img id="hero-img" src="/gen/product-white.png?hero" alt=""><h2 id="hero-text">Text laid over the picture</h2></div>
 <img id="plain-img" class="plain" src="/gen/product-white.png?plain" alt="">
+<!-- the picture is there at once; the words over it are only written a moment later (an app still starting up) -->
+<div class="hero"><img id="late-img" src="/gen/product-white.png?late" alt=""><h2 id="late-text"></h2></div>
+<script>setTimeout(() => { document.getElementById('late-text').textContent = 'Text that arrives after the picture'; }, 1200);</script>
 <div class="hero"><img id="chip-img" src="/gen/product-white.png?chip" alt=""><span id="chip" style="position:absolute;left:12px;bottom:12px;padding:4px 8px;background:#222;color:#fff">A label sitting on its own dark chip</span></div>
 <div class="hero"><img id="caption-img" src="/gen/product-white.png?caption" alt=""><h2 id="caption-text" style="color:#fff;text-shadow:0 1px 3px #000">A white caption the site put there itself</h2></div>
 <div class="row">

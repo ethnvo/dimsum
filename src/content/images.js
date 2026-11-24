@@ -106,7 +106,7 @@
       if (!(verdict.light >= 0.5) || !D.engine.isActive()) return;
       const over = textOver(img);
       if (over !== null && over < 0.6) return again(img);
-      if (!isOurs(over)) return;
+      if (!isOurs(over)) return over === null && roomForText(img) ? again(img) : undefined;
       return put(sel, `${sel}{filter:brightness(${+Math.max(0.3, Math.min(0.7, 0.34 / verdict.light)).toFixed(2)}) !important}`);
     }
     const size = Math.max(img.width, img.height);
@@ -131,6 +131,9 @@
         return again(img);
       }
       underText = D.engine.isActive() && isOurs(over);
+      // (no words on it - yet: a page still putting itself together may lay some over it in a
+      // moment, so a picture big enough to carry words is looked at again a few times)
+      if (over === null && roomForText(img)) again(img);
     }
     put(sel, ruleFor(sel, verdict, underText));
   }
@@ -326,6 +329,10 @@
   // Text over a picture that is still dark although we are converting the page: its stylesheet
   // may simply not have been converted yet. Look again a little later, a few times.
   const tries = new WeakMap();
+  const roomForText = (img) => {
+    const r = img.getBoundingClientRect();
+    return r.width >= 160 && r.height >= 80;
+  };
   function again(el) {
     const n = tries.get(el) || 0;
     if (n >= 3 || !D.engine.isActive()) return;

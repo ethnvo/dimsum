@@ -78,6 +78,11 @@ function measure() {
     const r = el.getBoundingClientRect();
     if (r.width < 4 || r.height < 4 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) return null;
     if (el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return null;
+    // (text for screen readers only: kept in a box clipped down to nothing)
+    for (let up = el.parentElement, hops = 0; up && hops < 4; up = up.parentElement, hops++) {
+      const box = up.getBoundingClientRect();
+      if ((box.width < 4 || box.height < 4) && getComputedStyle(up).overflow !== 'visible') return null;
+    }
     return r;
   };
 

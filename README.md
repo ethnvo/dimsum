@@ -64,7 +64,11 @@ converted or not, so a twin can never outrank a rule the original lost to.)
 - Variables that hold more than one color get converted copies too: gradients, the stops
   Tailwind assembles its gradients from, a whole `border` or `background` kept in one
   variable, and the `var(--light, A) var(--dark, B)` pairs that lightningcss writes for
-  `light-dark()`.
+  `light-dark()`. What a variable falls back on (`--bg: var(--bg-override, #fff)`) counts
+  as something it can hold; an override nobody defines counts for nothing.
+- A shadow with no blur and a spread wider than any box (`box-shadow: 0 0 0 100vmax #fff`,
+  the trick that carries a block's background to the edges of the window) is converted as
+  the surface it is, not as an edge.
 - Whether a page is already dark is judged from what it paints: every layer at a spread of
   points on screen, the rest of the document row by row, shadow roots included, and a
   backdrop pinned to the window (`position: fixed`, also as `body::before`) counted for the
@@ -123,10 +127,12 @@ npx playwright install chromium
 npm test            # unit tests: color math, CSS value rewriting, image classification
 npm run test:e2e    # browser tests against the fixture pages, headless
 node scripts/shots.js --scheme=dark https://example.com   # screenshot real sites into .shots/
-node scripts/audit.js url...                               # look for damage on real sites: lost text, bright patches
+node scripts/audit.js url...                               # look for damage on real sites: lost text, bright surfaces
+                                                           # (with the rules behind them), lost background pictures
 node scripts/timeline.js <url>                             # what Dimsum decided, moment by moment
 node scripts/restcheck.js url...                           # the below-the-fold guess against the truth
 node scripts/probe.js <url> '<js>' [--var=--x] [--builds]  # evaluate something on a converted page
+node scripts/probe.js <url> 1 --look                       # what each of the detector's sample points saw
 node scripts/bench.js                                      # main-thread cost on a heavy synthetic page
 npm run icons       # regenerate icons/
 ```
