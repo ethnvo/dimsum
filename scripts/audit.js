@@ -96,6 +96,9 @@ function measure() {
     seen.add(el);
     const r = visible(el);
     if (!r || parseFloat(getComputedStyle(el).fontSize) < 9) continue;
+    // (text something else lies on top of - a sticky ad, a popup - is not there to be read)
+    const top = document.elementFromPoint(Math.max(0, Math.min(innerWidth - 1, r.left + r.width / 2)), Math.max(0, Math.min(innerHeight - 1, r.top + r.height / 2)));
+    if (top && top !== el && !el.contains(top) && !top.contains(el)) continue;
     texts.push({ el, text: n.nodeValue.trim().slice(0, 28), box: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] });
   }
   const snap = () => texts.map(({ el }) => {
