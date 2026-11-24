@@ -4,10 +4,10 @@
 <link rel="stylesheet" href="{{cdn}}/backdrop.css">
 <style>
   body { background: #fff; color: #000; margin: 0; font: 16px/1.3 sans-serif; }
-  .hero { position: relative; width: 480px; height: 200px; margin: 6px; }
+  .hero { position: relative; width: 480px; height: 110px; margin: 6px; display: inline-block; }
   .hero img { position: absolute; inset: 0; width: 100%; height: 100%; }
   .hero h2 { position: relative; margin: 0; padding: 16px; color: #111; }
-  .plain { width: 480px; height: 200px; display: block; margin: 6px; }
+  .plain { width: 480px; height: 110px; display: inline-block; margin: 6px; }
   .row { display: flex; gap: 8px; margin: 6px; align-items: flex-start; }
   .texture { background: url(/gen/paper.png); padding: 20px; width: 200px; }
   .sprite { width: 96px; height: 48px; background: url(/gen/logo-dark.png) no-repeat; }
@@ -28,6 +28,7 @@
 <body>
 <div class="hero"><img id="hero-img" src="/gen/product-white.png?hero" alt=""><h2 id="hero-text">Text laid over the picture</h2></div>
 <img id="plain-img" class="plain" src="/gen/product-white.png?plain" alt="">
+<div class="hero"><img id="chip-img" src="/gen/product-white.png?chip" alt=""><span id="chip" style="position:absolute;left:12px;bottom:12px;padding:4px 8px;background:#222;color:#fff">A label sitting on its own dark chip</span></div>
 <div class="row">
   <div class="texture" id="texture"><span id="texture-text">On paper</span></div>
   <div class="xo-texture" id="xo-texture">On paper too</div>

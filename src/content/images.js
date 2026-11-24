@@ -66,6 +66,16 @@
     rebuild();
   }
 
+  // Text inside something with its own solid background (a tooltip, a button, a caption chip)
+  // is readable whatever is behind that.
+  function hasOwnBacking(el, stopAt) {
+    for (let n = el; n && n !== stopAt; n = n.parentElement) {
+      const bg = detect.parseComputed(getComputedStyle(n).backgroundColor);
+      if (bg && bg[3] >= 0.5) return true;
+    }
+    return false;
+  }
+
   // Is text laid out on top of this picture (a hero banner, a card with a caption over it)?
   // Geometry is enough: text whose box sits inside the picture's box is either over it or hidden.
   function textOver(img) {
@@ -86,7 +96,8 @@
       const t = range.getBoundingClientRect();
       if (!t.width || !t.height) continue;
       const overlap = Math.max(0, Math.min(t.right, r.right) - Math.max(t.left, r.left)) * Math.max(0, Math.min(t.bottom, r.bottom) - Math.max(t.top, r.top));
-      if (overlap >= 0.5 * t.width * t.height) chars += text.length;
+      if (overlap < 0.5 * t.width * t.height || hasOwnBacking(n.parentElement, box)) continue;
+      chars += text.length;
       if (chars >= 6) return true;
     }
     return false;

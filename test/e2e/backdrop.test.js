@@ -39,6 +39,13 @@ test('a bright picture with text laid over it is dimmed much further, so the tex
   await page.close();
 });
 
+test('text that brings its own backing (a tooltip, a caption chip) does not get the picture dimmed further', async () => {
+  const page = await open();
+  const b = brightness(await untilStyle(page, '#chip-img', 'filter', (f) => brightness(f) < 1));
+  assert.ok(b >= 0.7, `picture under a chip: ${b}`);
+  await page.close();
+});
+
 test('a light texture behind text is darkened but still there', async () => {
   const page = await open();
   for (const sel of ['#texture', '#xo-texture', '#inline-texture']) {
