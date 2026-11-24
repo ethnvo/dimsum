@@ -340,6 +340,7 @@
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg || !isTop) return false;
     if (msg.type === 'dimsum:state') sendResponse(currentState());
+    else if (msg.type === 'dimsum:builds') sendResponse(engine.builds()); // per-stylesheet timings, for debugging
     return false;
   });
 })();

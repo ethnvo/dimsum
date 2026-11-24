@@ -586,6 +586,7 @@
     busy: () => pendingCopies > 0,
     whenSettled: (cb) => (active && (pendingCopies || queued) ? settleListeners.push(cb) : cb()),
     varType,
-    stats: () => ({ ms: Math.round(spent), runs, sheets: entries.size, overrides: textSheets.size, builds: builds.slice() }),
+    stats: () => ({ ms: Math.round(spent), runs, sheets: entries.size, overrides: textSheets.size }),
+    builds: () => builds.slice(),
   };
 })();

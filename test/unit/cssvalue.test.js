@@ -263,3 +263,22 @@ test('soleUrl: the absolute url of a background that is exactly one image, else 
   assert.equal(cssvalue.soleUrl('linear-gradient(red, blue)', base), null);
   assert.equal(cssvalue.soleUrl('none', base), null);
 });
+
+test('an undefined variable whose fallback is a color is treated as a color', () => {
+  // the "optional override" pattern: background: var(--header-override, var(--surface))
+  const [a] = sh('background', 'var(--mystery, var(--surface))');
+  assert.equal(a.prop, 'background-color');
+  assert.ok(wraps(a.value, 'var(--mystery, var(--surface))'), a.value);
+  assert.equal(sh('background', 'var(--mystery, #fff)')[0].prop, 'background-color');
+  assert.equal(sh('border', 'var(--mystery, 1px solid #ccc)').length, 0, 'a fallback that is not a single color proves nothing');
+  assert.deepEqual(sh('background', 'var(--mystery, var(--gap))'), []);
+  assert.deepEqual(sh('background', 'var(--mystery, url(a.png))'), []);
+  assert.match(rw('box-shadow', '0 0 0 1px var(--mystery, #fff)'), /^0 0 0 1px okl/);
+});
+
+test('...but it is still reported as unknown, so the answer is revisited if the variable turns up', () => {
+  const c = mk({ tally: { miss: 0 } });
+  sh('background', 'var(--mystery, #fff)', c);
+  assert.ok(c.unknown.has('--mystery'));
+  assert.equal(c.tally.miss, 1);
+});

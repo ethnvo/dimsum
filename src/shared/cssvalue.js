@@ -148,13 +148,23 @@
   // true / false / undefined (unknown). Unknown names are reported through ctx.unknown, and
   // every such look-up is counted in ctx.tally.miss: a result that depended on one is only
   // valid until the variable's type is learned, so callers must not cache it.
-  function substType(k, ctx) {
+  function substType(k, ctx, depth = 0) {
     const name = varName(k);
     if (!name) return undefined;
-    const t = ctx.varType ? ctx.varType(name) : undefined;
+    let t = ctx.varType ? ctx.varType(name) : undefined;
     if (t === undefined) {
       if (ctx.unknown) ctx.unknown.add(name);
       if (ctx.tally) ctx.tally.miss++;
+      // Never defined anywhere we looked: then its fallback is what the page gets.
+      // var(--override, var(--surface)) is as much a color as --surface is.
+      const comma = k.s.indexOf(',');
+      if (comma > 0 && depth < 4) {
+        const parts = solid(scan(k.s.slice(comma + 1, -1)));
+        if (parts.length === 1) {
+          if (isColorLiteral(parts[0])) t = true;
+          else if (parts[0].name === 'var') t = substType(parts[0], ctx, depth + 1) === true ? true : undefined;
+        }
+      }
     }
     return t;
   }
