@@ -14,6 +14,8 @@
 
   D.settings = {
     DEFAULTS,
+    // sites whose content is painted on a canvas: these start out with simple invert
+    FILTER_BY_DEFAULT: Object.freeze(['docs.google.com']),
     SETTINGS_KEY: 'settings',
     merge: (stored) => ({ ...DEFAULTS, ...(stored || {}) }),
     // per-site choice, keyed by the top-level site: { mode: 'auto' | 'on' | 'off', filter: bool }

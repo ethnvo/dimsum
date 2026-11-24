@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Canvas-drawn document</title>
+<style>
+  body { background: #f1f3f4; color: #000; margin: 0; }
+  canvas, img { display: block; margin: 10px; }
+</style>
+</head>
+<body>
+<canvas id="doc" width="300" height="120"></canvas>
+<img id="photo" src="/gen/photo-dark.png" width="120" height="90" alt="">
+<p id="words">Words in the page itself.</p>
+<script>
+  // like an online document editor: the "paper" and its text are pixels, not elements
+  const c = document.getElementById('doc').getContext('2d');
+  c.fillStyle = '#fff';
+  c.fillRect(0, 0, 300, 120);
+  c.fillStyle = '#000';
+  c.fillRect(20, 50, 260, 20);
+</script>
+</body>
+</html>

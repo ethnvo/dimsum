@@ -31,8 +31,10 @@
   let site = {};
   let cached = null; // stored verdict for this host
   let mode = 'off';
+  let why = null; // when off: 'disabled' | 'site' | 'system'
   let theme = color.makeTheme();
   let active = false;
+  let kind = null; // which engine is running: 'dynamic' | 'filter'
   let verdict = null;
   let veil = null;
   let veilTimer = 0;
@@ -72,27 +74,40 @@
 
   // Images are handled whenever the page ends up dark - by our doing or its own.
   function syncImages(pageChanged) {
-    const on = settings.images && mode !== 'off' && (active || verdict === 'dark');
+    const on = settings.images && mode !== 'off' && kind !== 'filter' && (active || verdict === 'dark');
     if (on && !scopes.isRunning()) scopes.start();
     D.images.configure(on, settings.imageStrength);
     if (on && pageChanged) D.images.reset();
     idle();
   }
 
+  // Simple invert is a per-site choice, on by default for a few sites drawn on canvas.
+  const wantsFilter = () => site.filter ?? S.FILTER_BY_DEFAULT.includes(topHost);
+
   function activate() {
+    const want = wantsFilter() ? 'filter' : 'dynamic';
+    if (active && kind !== want) deactivate();
     if (active) {
-      engine.setTheme(theme);
-      D.inline.start(theme);
+      if (kind === 'dynamic') {
+        engine.setTheme(theme);
+        D.inline.start(theme);
+      }
       return;
     }
     active = true;
+    kind = want;
     if (!scopes.isRunning()) scopes.start();
-    if (document.readyState === 'loading') showVeil();
-    engine.start(theme);
-    D.inline.start(theme);
-    const done = () => engine.whenSettled(hideVeil);
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', done, { once: true });
-    else done();
+    if (kind === 'filter') {
+      hideVeil(); // the veil is dark; inverted it would be a white flash
+      D.filtermode.start();
+    } else {
+      if (document.readyState === 'loading') showVeil();
+      engine.start(theme);
+      D.inline.start(theme);
+      const done = () => engine.whenSettled(hideVeil);
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', done, { once: true });
+      else done();
+    }
     syncImages(true);
     report();
   }
@@ -100,8 +115,12 @@
   function deactivate() {
     if (!active) return;
     active = false;
-    engine.stop();
-    D.inline.stop();
+    if (kind === 'filter') D.filtermode.stop();
+    else {
+      engine.stop();
+      D.inline.stop();
+    }
+    kind = null;
     hideVeil();
     syncImages(true);
     report();
@@ -173,8 +192,10 @@
   function configure() {
     theme = color.makeTheme({ surface: settings.surface, text: settings.text });
     let next = 'auto';
-    if (!settings.enabled || site.mode === 'off') next = 'off';
-    else if (settings.followSystem && !matchMedia('(prefers-color-scheme: dark)').matches) next = 'off';
+    why = null;
+    if (!settings.enabled) [next, why] = ['off', 'disabled'];
+    else if (site.mode === 'off') [next, why] = ['off', 'site'];
+    else if (settings.followSystem && !matchMedia('(prefers-color-scheme: dark)').matches) [next, why] = ['off', 'system'];
     else if (site.mode === 'on') next = 'on';
     mode = next;
     if (mode === 'off') {
@@ -183,6 +204,9 @@
       verdict = null;
     } else if (mode === 'on') {
       activate();
+    } else if (active) {
+      activate(); // already running: pick up a changed theme or engine choice
+      judge(true);
     } else if (verdict === 'light' || (!verdict && cached && cached.v === 'light')) {
       activate(); // seen light before: start dark right away, the checks below still run
       judge(true);
@@ -196,13 +220,13 @@
 
   function report() {
     if (!isTop) return;
-    const state = { host: topHost, mode, active, verdict };
+    const state = { host: topHost, mode, why, active, verdict };
     const key = JSON.stringify(state);
     if (key === lastReport) return;
     lastReport = key;
     D.bridge.status(state);
   }
-  const currentState = () => ({ host: topHost, mode, active, verdict, engine: active ? 'dynamic' : null, stats: active ? engine.stats() : null });
+  const currentState = () => ({ host: topHost, mode, why, active, verdict, engine: kind, stats: kind === 'dynamic' ? engine.stats() : null });
 
   // ---- wiring ------------------------------------------------------------------------------------
 

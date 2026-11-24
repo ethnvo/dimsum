@@ -1,0 +1,77 @@
+/* The popup wears what it makes: its background is the color white pages turn into. */
+:root {
+  --wok: #171717;
+  --lid: #232321;
+  --edge: #33322f;
+  --rice: #ece8df;
+  --steam: #9d998f;
+  --bamboo: #e3b95b;
+  --bamboo-ink: #1d1706;
+  --jade: #86c5a4;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  width: 320px;
+  background: var(--wok);
+  color: var(--rice);
+  font: 13px/1.45 ui-rounded, "SF Pro Rounded", "Avenir Next", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+p { margin: 0; }
+
+header { display: flex; align-items: center; gap: 8px; padding: 14px 16px 6px; }
+.mark { width: 24px; height: 24px; color: var(--bamboo); flex: none; transition: color .2s; }
+body[data-state="native"] .mark { color: var(--jade); }
+body[data-state="off"] .mark { color: var(--steam); }
+h1 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: .01em; flex: 1; }
+
+.switch { position: relative; width: 38px; height: 22px; flex: none; }
+.switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.switch span { position: absolute; inset: 0; border-radius: 11px; background: var(--edge); transition: background .15s; pointer-events: none; }
+.switch span::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--rice); transition: transform .15s; }
+.switch input:checked + span { background: var(--bamboo); }
+.switch input:checked + span::after { transform: translateX(16px); background: var(--bamboo-ink); }
+.switch input:focus-visible + span { outline: 2px solid var(--rice); outline-offset: 2px; }
+
+section { padding: 12px 16px; border-top: 1px solid var(--lid); }
+section.here { border-top: 0; padding-top: 8px; }
+#site { font-size: 15px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#status { color: var(--steam); margin-top: 1px; min-height: 1.45em; }
+#status::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 7px; background: var(--steam); vertical-align: 1px; }
+body[data-state="on"] #status::before { background: var(--bamboo); }
+body[data-state="native"] #status::before { background: var(--jade); }
+.note { color: var(--steam); font-size: 12px; }
+
+.seg { display: flex; gap: 3px; margin: 10px 0 7px; padding: 3px; border: 0; border-radius: 11px; background: var(--lid); min-width: 0; }
+.seg legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg label { flex: 1; padding: 6px 0; border-radius: 8px; text-align: center; font-weight: 600; color: var(--steam); cursor: pointer; transition: background .12s, color .12s; }
+.seg label:hover { color: var(--rice); }
+.seg input:checked + label { background: var(--bamboo); color: var(--bamboo-ink); }
+.seg input:focus-visible + label { outline: 2px solid var(--rice); outline-offset: 1px; }
+.seg input:disabled + label { cursor: default; color: var(--steam); }
+.seg input:disabled:checked + label { background: var(--edge); color: var(--rice); }
+
+#preview { padding: 9px 11px; margin-bottom: 10px; border-radius: 9px; border: 1px solid var(--edge); font-size: 12.5px; }
+
+.row { display: flex; align-items: center; gap: 12px; min-height: 26px; }
+.row > span { width: 84px; flex: none; white-space: nowrap; }
+.row input[type="range"] { flex: 1; min-width: 0; margin: 0; accent-color: var(--bamboo); }
+.check { display: flex; align-items: center; gap: 9px; min-height: 26px; cursor: pointer; }
+.check input { margin: 0; width: 15px; height: 15px; accent-color: var(--bamboo); flex: none; }
+.indent { margin-left: 24px; }
+.row.indent > span { width: 60px; }
+
+p.indent { margin-top: -2px; margin-bottom: 6px; }
+
+[aria-disabled="true"] { opacity: .42; }
+[aria-disabled="true"] .check, [aria-disabled="true"] .seg label { cursor: default; }
+
+footer { padding: 10px 16px 13px; border-top: 1px solid var(--lid); }
+footer button { all: unset; color: var(--rice); text-decoration: underline; cursor: pointer; }
+footer button:focus-visible { outline: 2px solid var(--rice); outline-offset: 2px; }
+kbd { font: inherit; color: var(--rice); }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

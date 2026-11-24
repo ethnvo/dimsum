@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dimsum</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<header>
+  <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+    <mask id="pleats">
+      <path fill="#fff" d="M3 19A13 11 0 0 1 29 19Q16 27.5 3 19Z"/>
+      <path stroke="#000" stroke-width="1.7" stroke-linecap="round" fill="none" d="M7.2 10l3.6 3.8M12.4 7.6l1.5 4.8M19.6 7.6l-1.5 4.8M24.8 10l-3.6 3.8"/>
+    </mask>
+    <rect width="32" height="32" fill="currentColor" mask="url(#pleats)"/>
+  </svg>
+  <h1>Dimsum</h1>
+  <label class="switch" title="Turn Dimsum on or off everywhere">
+    <input type="checkbox" id="power" role="switch" aria-label="Dimsum is on">
+    <span aria-hidden="true"></span>
+  </label>
+</header>
+
+<main id="controls">
+  <section class="here">
+    <p id="site">&nbsp;</p>
+    <p id="status" aria-live="polite">Checking this page…</p>
+    <fieldset class="seg">
+      <legend>On this site</legend>
+      <input type="radio" name="mode" id="mode-auto" value="auto"><label for="mode-auto">Auto</label>
+      <input type="radio" name="mode" id="mode-on" value="on"><label for="mode-on">Always</label>
+      <input type="radio" name="mode" id="mode-off" value="off"><label for="mode-off">Never</label>
+    </fieldset>
+    <p id="hint" class="note"></p>
+  </section>
+
+  <section class="look" data-needs-power>
+    <p id="preview">White pages turn into this. <span id="preview-link">Links keep their color.</span></p>
+    <label class="row"><span>Background</span><input type="range" id="surface" min="0.1" max="0.3" step="0.005" aria-label="How dark backgrounds get"></label>
+    <label class="row"><span>Text</span><input type="range" id="text" min="0.78" max="1" step="0.01" aria-label="How bright text gets"></label>
+  </section>
+
+  <section data-needs-power>
+    <label class="check"><input type="checkbox" id="images"><span>Soften bright images</span></label>
+    <label class="row indent"><span>How much</span><input type="range" id="imageStrength" min="0.1" max="0.6" step="0.02" aria-label="How much bright images are dimmed"></label>
+  </section>
+
+  <section data-needs-power>
+    <label class="check" data-needs-site><input type="checkbox" id="filter"><span>Use simple invert on this site</span></label>
+    <p class="note indent">For pages that come out wrong, like documents drawn on a canvas.</p>
+    <label class="check"><input type="checkbox" id="followSystem"><span>Only when my system is in dark mode</span></label>
+  </section>
+</main>
+
+<footer><p id="shortcut" class="note"></p></footer>
+
+<script src="../shared/color.js"></script>
+<script src="../shared/settings.js"></script>
+<script src="popup.js"></script>
+</body>
+</html>

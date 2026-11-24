@@ -61,12 +61,72 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     fetchCss(msg.url).then((text) => sendResponse({ ok: true, text }), () => sendResponse({ ok: false }));
     return true;
   }
+  if (msg.type === 'dimsum:status') {
+    if (sender.tab && sender.frameId === 0 && msg.state) showStatus(sender.tab.id, msg.state);
+    return false;
+  }
   if (msg.type === 'dimsum:image') {
     if (!sender.tab || !/^https?:/i.test(msg.url || '')) return sendResponse({ ok: false }), false;
     analyzeImage(msg.url).then((r) => sendResponse({ ok: true, ...r }), () => sendResponse({ ok: false }));
     return true;
   }
   return false;
+});
+
+// ---- toolbar button -------------------------------------------------------------------------
+
+const iconSet = (name) => ({ 16: `/icons/${name}-16.png`, 32: `/icons/${name}-32.png`, 48: `/icons/${name}-48.png` });
+
+function showStatus(tabId, state) {
+  let title = 'Dimsum';
+  let icon = 'on';
+  if (state.mode === 'off') {
+    icon = 'off';
+    title = state.why === 'site' ? 'Dimsum: off for this site' : state.why === 'system' ? 'Dimsum: waiting for your system to go dark' : 'Dimsum: off';
+  } else if (state.active) {
+    title = 'Dimsum: darkened this page';
+  } else if (state.verdict === 'dark') {
+    icon = 'native';
+    title = 'Dimsum: this page is already dark';
+  }
+  chrome.action.setTitle({ tabId, title }).catch(() => {});
+  chrome.action.setIcon({ tabId, path: iconSet(icon) }).catch(() => {});
+}
+
+// ---- keyboard shortcut: flip whatever Dimsum is doing on this site -----------------------------
+
+const hostOf = (url) => {
+  try {
+    const u = new URL(url || '');
+    return /^(https?|file):$/.test(u.protocol) ? u.host : null;
+  } catch {
+    return null;
+  }
+};
+
+async function toggleSite(tabId) {
+  const tab = await chrome.tabs.get(tabId);
+  const host = hostOf(tab.url);
+  if (host === null) return;
+  const key = settings.siteKey(host);
+  const site = (await chrome.storage.local.get(key))[key] || {};
+  let state = null;
+  try {
+    state = await chrome.tabs.sendMessage(tabId, { type: 'dimsum:state' }, { frameId: 0 });
+  } catch {
+    /* no content script on this page */
+  }
+  let mode;
+  if (site.mode === 'off') mode = 'auto'; // was off: back to normal
+  else if (state && state.active) mode = 'off'; // was darkened: leave it alone
+  else if (state && state.verdict === 'dark') mode = 'on'; // already dark and untouched: darken it our way
+  else mode = 'off';
+  await chrome.storage.local.set({ [key]: { ...site, mode } });
+}
+globalThis.Dimsum.toggleSite = toggleSite;
+
+chrome.commands.onCommand.addListener((command, tab) => {
+  if (command === 'toggle-site' && tab && tab.id !== undefined) toggleSite(tab.id);
 });
 
 chrome.runtime.onInstalled.addListener(async () => {
