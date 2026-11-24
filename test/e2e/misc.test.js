@@ -81,3 +81,18 @@ test('once a site is known to be light, a later visit never paints white - even 
   await untilColor(page, 'body', 'background-color', SURFACE);
   await page.close();
 });
+
+test('the per-site memory is trimmed to the most recently seen sites, settings and site choices untouched', async () => {
+  const sw = await browser.worker();
+  // start from no site notes at all (earlier tests in this file left a few)
+  await sw.evaluate(async () => chrome.storage.local.remove(Object.keys(await chrome.storage.local.get(null)).filter((k) => k.startsWith('v:'))));
+  const items = { 's:keep.example': { mode: 'off' } };
+  for (let i = 0; i < 30; i++) items[`v:old${i}.example`] = { v: i % 2 ? 'dark' : 'light', t: 1000 + i };
+  await setStorage(browser, items);
+  await sw.evaluate(() => globalThis.Dimsum.pruneVerdicts(10));
+  const all = await sw.evaluate(() => chrome.storage.local.get(null));
+  const left = Object.keys(all).filter((k) => /^v:old\d+\.example$/.test(k)).sort();
+  assert.deepEqual(left, [20, 21, 22, 23, 24, 25, 26, 27, 28, 29].map((i) => `v:old${i}.example`).sort());
+  assert.deepEqual(all['s:keep.example'], { mode: 'off' });
+  assert.equal(typeof all.settings, 'object');
+});

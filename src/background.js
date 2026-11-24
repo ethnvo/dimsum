@@ -155,6 +155,19 @@ chrome.commands.onCommand.addListener((command, tab) => {
   if (command === 'toggle-site' && tab && tab.id !== undefined) toggleSite(tab.id);
 });
 
+// ---- housekeeping ----------------------------------------------------------------------------
+
+// One small "this site was dark / light" note is kept per site visited. Keep the most recent.
+async function pruneVerdicts(max = 4000) {
+  const all = await chrome.storage.local.get(null);
+  const notes = Object.entries(all).filter(([key, value]) => key.startsWith('v:') && value && typeof value === 'object');
+  if (notes.length <= max) return;
+  notes.sort((a, b) => (b[1].t || 0) - (a[1].t || 0));
+  await chrome.storage.local.remove(notes.slice(max).map(([key]) => key));
+}
+globalThis.Dimsum.pruneVerdicts = pruneVerdicts;
+chrome.runtime.onStartup.addListener(() => pruneVerdicts().catch(() => {}));
+
 chrome.runtime.onInstalled.addListener(async () => {
   const cur = await chrome.storage.local.get(settings.SETTINGS_KEY);
   if (!cur[settings.SETTINGS_KEY]) await chrome.storage.local.set({ [settings.SETTINGS_KEY]: { ...settings.DEFAULTS } });
