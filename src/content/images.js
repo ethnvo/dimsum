@@ -11,6 +11,9 @@
   const { scopes, imagestats, detect } = D;
 
   const NONE = { kind: 'none', amount: 0 };
+  const PAPER = 'rgb(199, 199, 199)'; // light enough for black lettering, not so light that it glares
+  // an svg (or a bitmap rendered from one, as Wikipedia serves them) is a drawing, whatever it looks like
+  const hintsFor = (url) => ({ drawing: /\.svg(?![a-z0-9])/i.test(url) });
   const MAX_RULES = 3000;
   // for use inside a double-quoted CSS string: quotes, backslashes and every control character
   const quote = (s) => s.replace(/["\\]/g, '\\$&').replace(/[\x00-\x1f\x7f]/g, (ch) => `\\${ch.charCodeAt(0).toString(16)} `);
@@ -61,6 +64,8 @@
       if (underText) b = Math.min(b, 0.38);
       return `${sel}{filter:brightness(${+b.toFixed(2)}) !important}`;
     }
+    // a drawing with nothing behind it and black lettering on it: light paper, as it was drawn for
+    if (verdict.kind === 'paper') return `${sel}{background-color:${PAPER} !important}`;
     return `${sel}{filter:invert(0.92) hue-rotate(180deg) !important}`;
   }
 
@@ -87,7 +92,10 @@
     const size = Math.max(img.width, img.height);
     if (verdict.kind === 'glare' && size < 24) return;
     // Flip a dark glyph only if what is behind it is dark; on a white card it is fine as it is.
-    if (verdict.kind === 'glyph' && !(detect.backdropOf(img, D.engine.isActive()) < 0.45)) return;
+    // The same goes for the paper under a diagram - and that only for pictures of some size:
+    // a gray tile behind every icon and logo would be worse than what it cures.
+    if (verdict.kind === 'paper' && (img.width < 120 || img.height < 60)) return;
+    if ((verdict.kind === 'glyph' || verdict.kind === 'paper') && !(detect.backdropOf(img, D.engine.isActive()) < 0.45)) return;
     // Text laid over a picture decides how far the picture may go:
     //  - dark text (on a site we are not converting) needs its picture light: hands off;
     //  - text that was light to begin with was placed there by the site to be read as it is;
@@ -185,7 +193,7 @@
       const im = new Image();
       im.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}`;
       await im.decode();
-      return imagestats.classify(measureHere(im, im.naturalWidth || 96, im.naturalHeight || 96));
+      return imagestats.classify(measureHere(im, im.naturalWidth || 96, im.naturalHeight || 96), { drawing: true });
     } catch {
       return NONE;
     }
@@ -194,12 +202,12 @@
   // The page can read pixels of its own images; for the rest the worker fetches and measures.
   function analyze(img, url) {
     try {
-      return imagestats.classify(measureHere(img, img.naturalWidth || img.width, img.naturalHeight || img.height));
+      return imagestats.classify(measureHere(img, img.naturalWidth || img.width, img.naturalHeight || img.height), hintsFor(url));
     } catch {
       if (!/^https?:/i.test(url)) return NONE;
       return D.bridge.analyze(url).then((r) => {
         if (!r) return NONE;
-        if (r.stats) return imagestats.classify(r.stats);
+        if (r.stats) return imagestats.classify(r.stats, hintsFor(url));
         return r.svg ? fromSvgText(r.svg) : NONE;
       });
     }

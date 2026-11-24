@@ -51,6 +51,31 @@ export const IMAGES = {
   'logo-light.png': () => png(96, 48, (x, y) => (inBox(x, y, 10, 14, 86, 34) ? [250, 250, 250, 255] : [0, 0, 0, 0])),
   // colorful glyph on a transparent background
   'logo-color.png': () => png(96, 48, (x, y) => (inBox(x, y, 10, 14, 86, 34) ? [230, 60, 40, 255] : [0, 0, 0, 0])),
+  // a diagram saved without a background: a pale blue panel, two blue icons, and thin black
+  // outlines, arrows and lettering around them (hairlines, as a real diagram has)
+  'diagram-color.png': () => png(160, 120, (x, y) => {
+    const hair = (x0, y0, x1, y1) => inBox(x, y, x0, y0, x1, y1) && (x % 3 === 0 || y % 4 === 0);
+    if (inBox(x, y, 20, 25, 60, 75)) return [214, 228, 255, 255];
+    if (inBox(x, y, 16, 21, 64, 79) && !inBox(x, y, 18, 23, 62, 77)) return [10, 10, 10, 255]; // the panel's outline
+    if (inBox(x, y, 85, 25, 100, 40) || inBox(x, y, 85, 55, 100, 70)) return [50, 108, 229, 255];
+    if (hair(105, 25, 155, 41) || hair(105, 55, 150, 71) || hair(20, 90, 140, 112)) return [10, 10, 10, 255]; // lettering
+    return [0, 0, 0, 0];
+  }),
+  // a black-and-white line drawing without a background: a white box in a black frame, hairlines
+  'diagram-gray.png': () => png(160, 120, (x, y) => {
+    const hair = (x0, y0, x1, y1) => inBox(x, y, x0, y0, x1, y1) && (x % 3 === 0 || y % 4 === 0);
+    if (inBox(x, y, 25, 25, 65, 55)) return [255, 255, 255, 255];
+    if (inBox(x, y, 21, 21, 69, 59) && !inBox(x, y, 23, 23, 67, 57)) return [0, 0, 0, 255];
+    if (hair(75, 28, 150, 52) || hair(30, 70, 145, 100)) return [0, 0, 0, 255];
+    return [0, 0, 0, 0];
+  }),
+  // a black product cut out of its photo: solid, shaded, nothing behind it
+  'cutout-black.png': () => png(160, 120, (x, y) => {
+    const d = Math.hypot((x - 80) / 55, (y - 60) / 40);
+    if (d > 1) return [0, 0, 0, 0];
+    const v = 12 + Math.round(120 * (1 - d) ** 1.5) + (noise(x, y) >> 2);
+    return [v, v, v + 4, 255];
+  }),
   // a light paper texture, used as a tiled page background
   'paper.png': () => png(32, 32, (x, y) => { const v = 238 + (noise(x, y) >> 2); return [v, v, v - 4]; }),
 };

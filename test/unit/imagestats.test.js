@@ -71,7 +71,7 @@ test('light or colorful glyphs on transparency are already fine on a dark page',
 test('a multi-color logo with some dark parts is not inverted', () => {
   // dark wordmark next to a saturated mark: inverting would wreck the mark's color
   const r = judge(48, 24, (x, y) => (box(x, y, 4, 6, 20, 18) ? [230, 60, 40, 255] : box(x, y, 24, 6, 44, 18) ? [15, 15, 15, 255] : [0, 0, 0, 0]));
-  assert.equal(r.kind, 'none');
+  assert.notEqual(r.kind, 'glyph');
 });
 
 test('a dark photo with transparent rounded corners is not mistaken for a glyph', () => {
@@ -148,5 +148,89 @@ test('a pale picture with no white in it at all (a pastel poster) is glare too, 
 test('a photo that is merely on the bright side is left alone', () => {
   // half pale sky-ish haze, half mid tones: no glare
   const r = judge(48, 48, (x, y) => (y < 20 ? [205 + (noise(x, y) >> 2), 215, 235] : [120 + noise(x, y), 130 + noise(y, x), 90]));
+  assert.equal(r.kind, 'none');
+});
+
+// ---- drawings on transparency ---------------------------------------------------------------------
+// A diagram saved without a background counts on the page behind it being paper.
+
+// What a diagram looks like once reduced to a thumbnail: a few filled shapes, and around them
+// thin outlines, arrows and lettering that have become see-through strokes.
+const stroke = (x, y) => (x % 2 === 0 || y % 3 === 0 ? [10, 10, 10, 120] : [0, 0, 0, 0]);
+const diagram = (x, y) => {
+  if (box(x, y, 8, 10, 24, 30)) return [214, 228, 255]; // a pale blue panel
+  if (box(x, y, 6, 8, 26, 32)) return [10, 10, 10, 130]; // its outline
+  if (box(x, y, 34, 10, 40, 16) || box(x, y, 34, 22, 40, 28)) return [50, 108, 229]; // two blue icons
+  if (box(x, y, 42, 10, 62, 16) || box(x, y, 42, 22, 60, 28) || box(x, y, 8, 36, 56, 44)) return stroke(x, y); // lettering
+  return [0, 0, 0, 0];
+};
+
+test('a colored diagram on transparency, with black lettering, needs its paper back', () => {
+  const r = judge(64, 48, diagram);
+  assert.equal(r.kind, 'paper');
+});
+
+test('a black thing cut out of its photo needs paper too - and is not flipped into a white one', () => {
+  // a black computer mouse: solid, shaded from near-black to dark gray, a soft outline only
+  const r = judge(64, 48, (x, y) => {
+    const d = Math.hypot((x - 32) / 20, (y - 24) / 14);
+    if (d > 1) return [0, 0, 0, 0];
+    const v = 20 + Math.round(70 * (1 - d)) + (noise(x, y) >> 2);
+    return [v, v, v + 3, d > 0.93 ? 150 : 255];
+  });
+  assert.equal(r.kind, 'paper');
+});
+
+test('a product in ordinary colors cut out of its photo is left alone', () => {
+  // a phone render: mid-gray body, colorful screen, a dark camera bump
+  const r = judge(64, 48, (x, y) => {
+    if (!box(x, y, 20, 4, 44, 44)) return [0, 0, 0, 0];
+    if (box(x, y, 23, 7, 30, 13)) return [25, 25, 28];
+    if (box(x, y, 22, 14, 42, 42)) return [90 + x * 2, 120 + y, 200 - y];
+    return [150 + (noise(x, y) >> 1), 152, 158];
+  });
+  assert.equal(r.kind, 'none');
+});
+
+test('a cut-out photo on transparency is not a diagram, however dark parts of it are', () => {
+  // a product shot: smooth shading, hundreds of colors, a black sole
+  const r = judge(64, 48, (x, y) => {
+    if (!box(x, y, 10, 6, 54, 44)) return [0, 0, 0, 0];
+    if (y > 38) return [18 + (noise(x, y) >> 2), 18, 20];
+    return [120 + x + noise(x, y), 60 + y * 2 + (noise(y, x) >> 1), 40 + ((x * y) % 60)];
+  });
+  assert.equal(r.kind, 'none');
+});
+
+test('...unless it is known to be a drawing (an svg)', () => {
+  const stats = imagestats.measure(...bitmap(64, 48, (x, y) => {
+    if (!box(x, y, 10, 6, 54, 44)) return [0, 0, 0, 0];
+    if (y > 38) return [18 + (noise(x, y) >> 2), 18, 20];
+    return [120 + x + noise(x, y), 60 + y * 2 + (noise(y, x) >> 1), 40 + ((x * y) % 60)];
+  }));
+  assert.equal(imagestats.classify(stats, { drawing: true }).kind, 'paper');
+});
+
+test('a black-and-white drawing on transparency (lines, white boxes) is simply flipped', () => {
+  const r = judge(64, 48, (x, y) => {
+    if (box(x, y, 10, 10, 26, 22)) return [255, 255, 255]; // a white box
+    if (box(x, y, 8, 8, 28, 24)) return [0, 0, 0, 140]; // its frame
+    if (box(x, y, 30, 12, 60, 20) || box(x, y, 12, 28, 58, 40)) return stroke(x, y); // lettering, lines
+    return [0, 0, 0, 0];
+  });
+  assert.equal(r.kind, 'glyph');
+});
+
+test('a black-and-white photo cut out on transparency is not flipped into a negative', () => {
+  const r = judge(64, 48, (x, y) => {
+    if (!box(x, y, 10, 6, 54, 44)) return [0, 0, 0, 0];
+    const v = 30 + ((x * 7 + y * 13) % 200);
+    return [v, v, v];
+  });
+  assert.equal(r.kind, 'none');
+});
+
+test('a light drawing on transparency (white lines, pale fills) is already fine on a dark page', () => {
+  const r = judge(64, 48, (x, y) => (box(x, y, 8, 8, 40, 30) ? [230, 240, 255] : box(x, y, 42, 12, 60, 14) ? [255, 255, 255] : [0, 0, 0, 0]));
   assert.equal(r.kind, 'none');
 });

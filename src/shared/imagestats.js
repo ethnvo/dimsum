@@ -17,8 +17,10 @@
     const total = w * h;
     // Visible pixels count by how opaque they are: at thumbnail size thin strokes are all
     // anti-aliasing, and would vanish if only fully opaque pixels counted.
-    let ink = 0, transparent = 0, light = 0, pale = 0, dark = 0, sumL = 0, sumC = 0;
+    let ink = 0, transparent = 0, light = 0, pale = 0, dark = 0, black = 0, soft = 0, sumL = 0, sumC = 0;
     let edge = 0, edgeLight = 0;
+    const bins = new Map(); // how much ink there is of each (coarsely rounded) color
+    let solidN = 0, solidL = 0, solidL2 = 0;
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const i = (y * w + x) * 4;
@@ -35,15 +37,37 @@
         sumL += L * k;
         sumC += C * k;
         if (L > 0.86 && C < 0.055) pale += k; // white, and the pastels next to it
+        if (L < 0.45 && C < 0.06) black += k; // black and dark gray: lettering, lines
+        if (a <= 200) soft += k; // see-through ink: the edges of things, and all there is of thin lines
+        if (a > 200) {
+          solidN++;
+          solidL += L;
+          solidL2 += L * L;
+          const bin = ((data[i] >> 4) << 8) | ((data[i + 1] >> 4) << 4) | (data[i + 2] >> 4);
+          bins.set(bin, (bins.get(bin) || 0) + 1);
+        }
         if (L > 0.92 && C < 0.03) {
           light += k;
           if (onEdge) edgeLight += k;
         } else if (L < 0.4) dark += k;
       }
     }
+    // A drawing is made of a handful of flat colors; a photo of hundreds, none of them common.
+    // `flat`: the share of the (solid) picture painted in its three most common colors - colors
+    // rounded coarsely, so that the blending a thumbnail brings does not split them up.
+    let solid = 0;
+    for (const n of bins.values()) solid += n;
+    const top = [...bins.values()].sort((a, b) => b - a).slice(0, 3);
+    const flat = solid ? top.reduce((sum, n) => sum + n, 0) / solid : 0;
     return {
       total,
       ink,
+      flat,
+      softFrac: ink ? soft / ink : 0,
+      // how much the lightness of the solid parts varies: next to nothing for a logo in one
+      // color, a good deal for anything with shading
+      spreadL: solidN ? Math.sqrt(Math.max(0, solidL2 / solidN - (solidL / solidN) ** 2)) : 0,
+      blackFrac: ink ? black / ink : 0,
       transparentFrac: total ? transparent / total : 1,
       lightFrac: total ? light / total : 0,
       paleFrac: total ? pale / total : 0,
@@ -54,11 +78,30 @@
     };
   }
 
-  function classify(s) {
+  // `hints.drawing`: known to be a drawing whatever it looks like (an svg).
+  //
+  // Pictures with nothing behind them count on the page being paper. On a dark page:
+  //   glyph - line art or a logo in dark ink: flipped to light ink
+  //   paper - anything else a dark page would swallow, in part (a diagram's black lettering)
+  //           or nearly whole (a black product cut out of its photo): it gets a light backing
+  function classify(s, hints) {
     const none = { kind: 'none', amount: 0 };
     if (!s || s.ink < 3) return none;
     if (s.transparentFrac >= 0.15) {
-      return s.darkFrac >= 0.6 && s.meanL < 0.4 && s.meanC <= 0.08 ? { kind: 'glyph', amount: 1 } : none;
+      // Thin, see-through strokes make up much of a drawing reduced to a thumbnail; of a
+      // cut-out photo they are only the outline.
+      const lines = s.softFrac >= 0.18;
+      const drawing = lines || !!(hints && hints.drawing);
+      const oneTone = s.spreadL <= 0.04; // no shading: one flat color, or all thin strokes
+      if (s.darkFrac >= 0.6 && s.meanL < 0.4 && (lines || oneTone)) return { kind: 'glyph', amount: 1 };
+      // black lines with gray or white fills and no color flip cleanly, white boxes and all
+      if (lines && s.meanC <= 0.025 && s.darkFrac >= 0.2) return { kind: 'glyph', amount: 1 };
+      // a drawing in colors, with black lettering or lines (which, reduced to a thumbnail, is
+      // very little ink: where it is known to be a drawing, a trace of it is enough)
+      if (drawing && s.blackFrac >= (hints && hints.drawing ? 0.008 : 0.03)) return { kind: 'paper', amount: +s.blackFrac.toFixed(2) };
+      // a dark thing cut out of its photo
+      if (s.darkFrac >= 0.3) return { kind: 'paper', amount: +s.darkFrac.toFixed(2) };
+      return none;
     }
     // White all around the frame with a real share of the picture, or simply mostly white.
     if ((s.edgeLight >= 0.6 && s.lightFrac >= 0.22) || s.lightFrac >= 0.5) return { kind: 'glare', amount: +s.lightFrac.toFixed(2) };

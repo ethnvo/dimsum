@@ -92,6 +92,45 @@ test('where the page allows data: images, the color-keeping filter is used, agai
   await page.close();
 });
 
+test('a diagram drawn on transparency gets its paper back, so its black lettering can be read', async () => {
+  const page = await open('imgpaper', 'images.html');
+  const bg = await untilColor(page, '#diagram', 'background-color', (c) => c && c !== 'rgba(0, 0, 0, 0)', { message: 'the diagram to get a backing' });
+  const [r, g, b] = bg.match(/\d+/g).map(Number);
+  assert.ok(r > 170 && r < 225 && r === g && g === b, `a light gray, not ${bg}`);
+  assert.equal(await style(page, '#diagram', 'filter'), 'none', 'its colors are left as they are');
+  // the outline of the panel (black) is now on that paper
+  const box = await page.locator('#diagram').boundingBox();
+  const outline = await pixel(page, box.x + 34, box.y + 100);
+  const paper = await pixel(page, box.x + 300, box.y + 10);
+  assert.ok(outline[0] < 60 && paper[0] > 170, `outline ${outline} on paper ${paper}`);
+  // a small one (an icon, a logo) is not turned into a gray tile
+  await page.waitForTimeout(300);
+  assert.equal(await style(page, '#diagram-small', 'background-color'), 'rgba(0, 0, 0, 0)');
+  await page.close();
+});
+
+test('a black-and-white drawing on transparency is flipped instead: light lines on the dark page', async () => {
+  const page = await open('imgline', 'images.html');
+  await untilFlipped(page, '#diagram-gray');
+  assert.equal(await style(page, '#diagram-gray', 'background-color'), 'rgba(0, 0, 0, 0)');
+  await page.close();
+});
+
+test('a black product cut out of its photo gets paper as well - it is not flipped into a white one', async () => {
+  const page = await open('imgcutout', 'images.html');
+  await untilColor(page, '#cutout', 'background-color', (c) => c && c !== 'rgba(0, 0, 0, 0)', { message: 'the cut-out to get a backing' });
+  assert.equal(await style(page, '#cutout', 'filter'), 'none');
+  await page.close();
+});
+
+test('on a site that is already dark, a diagram gets paper where it sits on the dark page, not where the site gave it a white card', async () => {
+  const page = await open('imgpaper-dark', 'dark-images.html');
+  await untilColor(page, '#diagram-dark', 'background-color', (c) => c && c !== 'rgba(0, 0, 0, 0)', { message: 'the diagram on the dark page to get a backing' });
+  await page.waitForTimeout(300);
+  assert.equal(await style(page, '#diagram-on-card', 'background-color'), 'rgba(0, 0, 0, 0)');
+  await page.close();
+});
+
 test('photos are not touched, dark or bright', async () => {
   const page = await open('img', 'images.html');
   await untilDimmed(page, '#product'); // the page has been processed
