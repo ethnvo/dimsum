@@ -19,7 +19,10 @@
   //    picture, and its black marks are meant to be black).
   const baseCss = (t) => {
     const ink = D.color.format(D.color.transform('fg', [0, 0, 0, 1], t));
+    let registrations = '';
+    for (const name of isolated) for (const letter of 'bfe') registrations += `@property --dimsum-${letter}s-${name.slice(2)}{syntax:"*";inherits:false}`;
     return (
+      registrations +
       `:root{color-scheme:dark !important;${D.color.formulas(t)}}` +
       `:where(html){color:${ink}}` +
       `:where(svg:not([fill]):not(:has([fill]:not([fill="none" i]):not([fill="currentColor" i]):not([fill="transparent" i]),[style*="fill"])))` +
@@ -51,8 +54,30 @@
   const blind = new Set(); // hrefs of stylesheets we can only know through a fetched copy
   const grew = new Set(); // already-declared properties that gained a kind of copy: their earlier output is stale
   const looseNames = new Set(); // variables some shorthand was split around, trusting their shape (see cssvalue)
-  const aliasedBy = new Map(); // custom property -> the properties defined as var() of it
+  const aliasedBy = new Map(); // custom property -> the properties whose value mentions it
   const onLoose = (name) => void looseNames.add(name);
+  const wanted = new Map(); // custom property -> kinds of copy that are only made on request, and were requested
+  const isolated = new Set(); // registered, non-inheriting properties whose copies had to be registered alike
+  // A use site asks for a copy that is only made on request: the rules that declare the
+  // property (if any were written already) have to be written again.
+  function want(name, family) {
+    let set = wanted.get(name);
+    if (!set) wanted.set(name, (set = new Set()));
+    if (set.has(family)) return;
+    set.add(family);
+    looseNames.add(name); // the use site trusted what is known about it
+    if (declared.has(name)) {
+      grew.add(name);
+      scheduleAll();
+    }
+  }
+  // A registered property that does not inherit: a copy of it that did would leak into
+  // descendants. Our copies of it are registered the same way.
+  function isolate(name) {
+    if (isolated.has(name)) return;
+    isolated.add(name);
+    if (base && theme) base.replaceSync(baseCss(theme));
+  }
   let copiesOff = false; // some stylesheet could not be seen at all: copies might be stale, use none
   const onFamily = (name) => {
     if (declared.has(name)) grew.add(name);
@@ -74,12 +99,13 @@
   function noteDef(name, value) {
     let info = classMemo.get(value);
     if (info === undefined) {
-      info = { shape: cssvalue.shapeOf(value), relurl: value.includes('(') && cssvalue.hasRelativeUrl(value) };
+      info = { shape: cssvalue.shapeOf(value), relurl: value.includes('(') && cssvalue.hasRelativeUrl(value), refs: null };
+      if (info.shape === 'compound' && value.includes('var(')) info.refs = [...new Set([...value.matchAll(/var\(\s*(--[^\s,)]+)/g)].map((m) => m[1]))];
       if (classMemo.size > 20000) classMemo.clear();
       classMemo.set(value, info);
     }
     let r = registry.get(name);
-    if (!r) registry.set(name, (r = { color: false, other: false, image: false, compound: false, relurl: false, aliases: null }));
+    if (!r) registry.set(name, (r = { color: false, other: false, image: false, compound: false, relurl: false, aliases: null, refs: null }));
     const shape = info.shape;
     let worse = false; // learned something that makes splitting a shorthand around it unsafe
     if (shape === 'color') r.color = true;
@@ -97,6 +123,17 @@
       else if (shape === 'compound' && !r.compound) worse = r.compound = true;
     }
     if (info.relurl && !r.relurl) worse = r.relurl = true;
+    // everything else the value mentions: what those hold may be part of what this one holds
+    if (info.refs) {
+      for (const ref of info.refs) {
+        if (r.refs && r.refs.has(ref)) continue;
+        (r.refs ||= new Set()).add(ref);
+        let up = aliasedBy.get(ref);
+        if (!up) aliasedBy.set(ref, (up = new Set()));
+        up.add(name);
+        worse = true;
+      }
+    }
     if (worse && looseNames.size && reachesLoose(name, 0)) {
       // rules already written on the strength of what this variable used to look like
       looseNames.clear();
@@ -131,12 +168,22 @@
 
   // The finer picture, over every definition seen (and everything those lead to):
   //   color / image: some definition is one;  compound: some definition is several things at once;
-  //   relurl: some definition has a relative url() in it;  open: it leads to a variable never seen.
+  //   relurl: some definition has a relative url() in it;  open: it leads to a variable never seen;
+  //   plain: none of that - only ever a single thing that is no color and no image.
   // undefined: never seen at all.
   function varShape(name, depth = 0) {
     const r = registry.get(name);
     if (!r) return undefined;
-    const out = { color: r.color, image: r.image, compound: r.compound, relurl: r.relurl, open: false };
+    const out = { color: r.color, image: r.image, compound: r.compound, relurl: r.relurl, open: false, plain: false };
+    // a relative url, or something never seen, may hide in anything the value mentions
+    if (r.refs) {
+      for (const ref of r.refs) {
+        const s = depth < 6 ? varShape(ref, depth + 1) : undefined;
+        if (!s) continue; // (mentioned but defined nowhere: then it is its own fallback, or nothing)
+        out.relurl ||= s.relurl;
+        out.open ||= s.open;
+      }
+    }
     if (r.aliases) {
       for (const a of r.aliases) {
         const s = depth < 6 ? varShape(a, depth + 1) : undefined;
@@ -151,6 +198,8 @@
         out.open ||= s.open;
       }
     }
+    // only ever one thing, and never a color or an image: a length, a position, a keyword
+    out.plain = !out.color && !out.image && !out.compound && !out.open;
     return out;
   }
 
@@ -533,7 +582,7 @@
     if (src.disabled) return;
     const media = src.media.mediaText;
     if (PRINT_ONLY.test(media)) return;
-    const ctx = { theme, baseURL: src.href || document.baseURI, varType, varShape, onLoose, unknown: new Set(), waiting: new Set(), tally: { miss: 0, lossy: 0 }, selector: null, noCopies, families, onFamily, copies: !copiesOff, bag: { defs: new Set() },
+    const ctx = { theme, baseURL: src.href || document.baseURI, varType, varShape, onLoose, want, wanted, isolate, unknown: new Set(), waiting: new Set(), tally: { miss: 0, lossy: 0 }, selector: null, noCopies, families, onFamily, copies: !copiesOff, bag: { defs: new Set() },
       // a background image was still being looked at: redo this sheet once the answer is in
       onLate: () => {
         redo(e, 'image judged');
@@ -640,7 +689,7 @@
     for (const s of list) syncScope(s);
     // A property that gained a kind of converted copy: every earlier declaration of it now has
     // to speak for that kind too. Redo just the rules and sheets that declare it.
-    for (let pass = 0; grew.size && pass < 3; pass++) {
+    for (let pass = 0; grew.size && pass < 6; pass++) {
       const names = new Set(grew);
       grew.clear();
       for (const [key, v] of ruleCache) if (v.defs && v.defs.some((name) => names.has(name))) ruleCache.delete(key);
@@ -765,6 +814,9 @@
     varType,
     varShape,
     onLoose,
+    want,
+    wanted,
+    isolate,
     noCopies,
     families,
     onFamily,

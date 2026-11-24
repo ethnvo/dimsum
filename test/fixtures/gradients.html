@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Gradients put together from variables</title>
+<style>
+  body { background: #fff; color: #111; margin: 16px; }
+  div { margin: 8px 0; padding: 14px; }
+
+  /* --- the way Tailwind 3 builds gradients --- */
+  *, ::before, ::after { --tw-gradient-from-position: ; --tw-gradient-via-position: ; --tw-gradient-to-position: ; }
+  .bg-gradient-to-r { background-image: linear-gradient(to right, var(--tw-gradient-stops)); }
+  .from-white { --tw-gradient-from: #fff var(--tw-gradient-from-position); --tw-gradient-to: rgb(255 255 255 / 0) var(--tw-gradient-to-position); --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to); }
+  .via-slate-50 { --tw-gradient-to: rgb(248 250 252 / 0) var(--tw-gradient-to-position); --tw-gradient-stops: var(--tw-gradient-from), #f8fafc var(--tw-gradient-via-position), var(--tw-gradient-to); }
+  .to-blue-50 { --tw-gradient-to: #eff6ff var(--tw-gradient-to-position); }
+
+  /* --- and Tailwind 4, with its registered, non-inheriting properties --- */
+  @property --t4-gradient-position { syntax: "*"; inherits: false; }
+  @property --t4-gradient-from { syntax: "<color>"; inherits: false; initial-value: #0000; }
+  @property --t4-gradient-to { syntax: "<color>"; inherits: false; initial-value: #0000; }
+  @property --t4-gradient-stops { syntax: "*"; inherits: false; }
+  @property --t4-gradient-via-stops { syntax: "*"; inherits: false; }
+  @property --t4-gradient-from-position { syntax: "<length-percentage>"; inherits: false; initial-value: 0%; }
+  @property --t4-gradient-to-position { syntax: "<length-percentage>"; inherits: false; initial-value: 100%; }
+  :root { --color-white: #fff; --color-rose-50: #fff1f2; }
+  .bg-linear-to-r { --t4-gradient-position: to right in oklab; background-image: linear-gradient(var(--t4-gradient-stops)); }
+  .from4-white { --t4-gradient-from: var(--color-white); --t4-gradient-stops: var(--t4-gradient-via-stops, var(--t4-gradient-position), var(--t4-gradient-from) var(--t4-gradient-from-position), var(--t4-gradient-to) var(--t4-gradient-to-position)); }
+  .to4-rose-50 { --t4-gradient-to: var(--color-rose-50); --t4-gradient-stops: var(--t4-gradient-via-stops, var(--t4-gradient-position), var(--t4-gradient-from) var(--t4-gradient-from-position), var(--t4-gradient-to) var(--t4-gradient-to-position)); }
+
+  /* --- whole values in one variable --- */
+  :root { --hairline: 2px solid #e5e5e5; --panel: url("data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==") repeat #fafafa; }
+  .ruled { border: var(--hairline); }
+  .underlined { border-bottom: var(--hairline); }
+  .panel { background: var(--panel); }
+</style>
+</head>
+<body>
+<div id="tw3" class="bg-gradient-to-r from-white to-blue-50">tailwind 3: from white to blue-50</div>
+<div id="tw3via" class="bg-gradient-to-r from-white via-slate-50 to-blue-50">tailwind 3: with a middle stop</div>
+<div id="tw4" class="bg-linear-to-r from4-white to4-rose-50">tailwind 4: from white to rose-50</div>
+<div id="tw4outer" class="from4-white to4-rose-50"><div id="tw4inner" class="bg-linear-to-r">tailwind 4: a gradient element inside one that sets the colors (which must not leak in)</div></div>
+<div id="ruled" class="ruled">a whole border in a variable</div>
+<div id="underlined" class="underlined">a whole bottom border in a variable</div>
+<div id="panel" class="panel">a whole background in a variable</div>
+</body>
+</html>

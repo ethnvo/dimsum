@@ -59,6 +59,8 @@
   const IMAGE_FNS = new Set(['linear-gradient', 'radial-gradient', 'conic-gradient', 'repeating-linear-gradient', 'repeating-radial-gradient', 'repeating-conic-gradient', '-webkit-linear-gradient', '-webkit-radial-gradient', '-webkit-repeating-linear-gradient', '-webkit-repeating-radial-gradient', '-webkit-gradient', 'image-set', '-webkit-image-set', 'cross-fade', '-webkit-cross-fade', 'image', 'color-stop', 'from', 'to']);
   const SUBST_FNS = new Set(['var', 'env', 'attr', 'if']);
   const NOT_A_COLOR_NAME = /width|size|thick|style|radius|weight|height|spacing|gap|offset/i;
+  // variables that by their name hold no color anywhere inside either
+  const NO_COLOR_INSIDE = /position|angle|direction|degree|opacity|alpha|duration|delay|width|size|thick|radius|weight|height|spacing|gap|font|family|easing|timing|scale|rotate|translate|skew|blur/i;
 
   const isIdentStart = (ch) => (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch === '_' || ch === '-' || ch === '\\' || ch > '\x7f';
   const isIdentChar = (ch) => isIdentStart(ch) || (ch >= '0' && ch <= '9');
@@ -261,6 +263,44 @@
     const res = walk(tokens, kind, ctx, false);
     return res.changed || swapped ? res.text : null;
   }
+  // A variable that holds a stretch of a longer value - gradient stops, a whole border, a
+  // whole background - with colors somewhere inside. Its converted copy (--dimsum-<k>s-name)
+  // is only made on request: `ctx.want` is told where one is read. `guard.unsafe` is set when
+  // the variable must not be read from a stylesheet of ours at all (see hasRelativeUrl).
+  function seqVar(kind, k, ctx, depth, guard) {
+    const name = varName(k);
+    if (!name || !SAFE_NAME.test(name) || name.startsWith('--dimsum-')) return k.s;
+    if (NO_COLOR_INSIDE.test(name)) return k.s;
+    const shape = shapeFor(k, ctx);
+    const comma = k.s.indexOf(',');
+    // (asked for by callers whose output is a whole value: there the variable has to be one
+    // whose every definition has been seen, or one that names its own fallback)
+    if (guard && (shape ? shape.relurl || shape.open : comma < 0)) {
+      guard.unsafe = true;
+      return k.s;
+    }
+    if (ctx.copies === false || depth > 4 || (shape && shape.plain)) return k.s;
+    if (ctx.noCopies && ctx.noCopies.has(name)) {
+      // a registered property that does not inherit: its copy must not inherit either
+      if (!ctx.isolate) return k.s;
+      ctx.isolate(name);
+    }
+    let own = k.s;
+    if (comma > 0) {
+      const fallback = walk(scan(k.s.slice(comma + 1, -1)), kind, ctx, false, true, depth + 1, guard);
+      if (fallback.changed) own = `${k.s.slice(0, comma + 1)} ${fallback.text.trim()})`;
+    }
+    if (ctx.want) ctx.want(name, 's');
+    if (ctx.touched) ctx.touched.n++;
+    return `var(${copyName(kind, name, 's')}, ${own})`;
+  }
+  // The same for a variable that is a whole value by itself (border: var(--hairline)).
+  // null when it cannot be read safely.
+  function wholeVar(kind, k, ctx) {
+    const guard = { unsafe: false };
+    const out = seqVar(kind, k, ctx, 0, guard);
+    return guard.unsafe || out === k.s ? null : out;
+  }
   function convertColor(kind, s, ctx) {
     const key = `${ctx.theme.key}|${kind}|${ctx.copies === false ? 'x' : ctx.noCopies ? ctx.noCopies.size : 0}|${s}`;
     const hit = memo.get(key);
@@ -312,7 +352,7 @@
   // declaration of --x speaks for every kind of copy --x has anywhere (ctx.families remembers
   // which: 'p' plain, 'h' hsl components, 'r' rgb components) - a converted value where it
   // can, `initial` where it cannot, which sends uses back to the live conversion.
-  const WRAP = { p: '', h: 'h', r: 'r', i: 'i' };
+  const WRAP = { p: '', h: 'h', r: 'r', i: 'i', s: 's' };
   function variants(name, value, ctx) {
     if (!SAFE_NAME.test(name) || name.startsWith('--dimsum-')) return [];
     const v = value.trim();
@@ -342,7 +382,7 @@
         if (!componentsOnly && substType(k, ctx) !== false) emit('p', (kind) => useVar(kind, k, ctx));
         if (theirs && SAFE_NAME.test(target)) {
           for (const f of theirs) {
-            if (f === 'p') continue;
+            if (f === 'p' || f === 's') continue; // ('s' is made on request, further down)
             if (f === 'i') {
               emit('i', (kind) => `var(${copyName(kind, target, 'i')})`);
               continue;
@@ -374,6 +414,24 @@
           if (any) emit('i', (kind) => per[kind]);
         }
       }
+    }
+
+    // A converted copy of the whole value as a stretch of something longer, where one was asked
+    // for (see seqVar). Kinds for which converting changes nothing say so with `initial`.
+    const asked = ctx.wanted ? ctx.wanted.get(name) : null;
+    if (asked && asked.has('s') && !made.has('s') && !WIDE.has(low) && v && !hasRelativeUrl(v)) {
+      const tokens = scan(v);
+      const per = {};
+      let any = false;
+      let unsafe = false;
+      for (const kind of KINDS) {
+        const guard = { unsafe: false };
+        const res = walk(tokens, kind, ctx, false, true, 0, guard);
+        unsafe ||= guard.unsafe;
+        per[kind] = res.changed ? res.text : 'initial';
+        any ||= res.changed;
+      }
+      if (any && !unsafe) emit('s', (kind) => per[kind]);
     }
 
     if (families) {
@@ -422,7 +480,10 @@
   }
 
   // Converts every color in a token run. `all`: bare variables are colors by position.
-  function walk(tokens, kind, ctx, all) {
+  // `all`: every variable is a color. `stretch`: a variable that is not a plain color may be
+  // holding a stretch of this value with colors inside (true inside gradients, and for values
+  // that are such stretches themselves).
+  function walk(tokens, kind, ctx, all, stretch = false, depth = 0, guard = null) {
     let changed = false;
     let out = '';
     for (const k of tokens) {
@@ -432,14 +493,15 @@
       } else if (k.t === 'fn') {
         if (IMAGE_FNS.has(k.name)) {
           const open = k.s.indexOf('(');
-          const inner = walk(scan(k.s.slice(open + 1, -1)), kind, ctx, false);
+          const inner = walk(scan(k.s.slice(open + 1, -1)), kind, ctx, false, true, depth, null); // (no url can hide inside a gradient)
           if (inner.changed) s = `${k.s.slice(0, open + 1)}${inner.text})`;
         } else if (k.name === 'url') {
           s = absoluteUrl(k, ctx);
           out += s;
           continue; // an absolutized url alone is not a reason to emit anything
-        } else if (isSubst(k) && (all || substType(k, ctx) === true)) {
-          s = useVar(kind, k, ctx);
+        } else if (isSubst(k)) {
+          if (all || substType(k, ctx) === true) s = useVar(kind, k, ctx);
+          else if (stretch) s = seqVar(kind, k, ctx, depth, guard);
         }
       }
       if (s !== k.s) changed = true;
@@ -518,6 +580,17 @@
     if (COLOR_LISTS.has(prop)) {
       out.push({ prop, value: walk(tokens, 'border', ctx, true).text });
       return out;
+    }
+
+    // The whole value is one variable that holds everything at once (a whole background, a
+    // whole border): repeat the shorthand through the variable's converted copy, or not at all.
+    if (parts.length === 1 && isSubst(parts[0]) && (prop === 'background' || BORDER_LIKE[prop])) {
+      const shape = shapeFor(parts[0], ctx);
+      if (shape && shape.compound) {
+        const whole = wholeVar(prop === 'background' ? ctx.kind || 'bg' : 'border', parts[0], ctx);
+        if (whole) out.push({ prop, value: whole });
+        return out;
+      }
     }
 
     if (prop === 'background') {

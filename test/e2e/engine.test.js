@@ -226,3 +226,49 @@ test('a gradient given as the fallback of a variable nobody defines is converted
   for (const stop of stops) assert.ok(luminance(stop) < 0.08, `a dark stop, not ${stop} (in ${image})`);
   await page.close();
 });
+
+// ---- gradients and other values assembled from variables --------------------------------------------
+
+// every color mentioned in a computed value, as rgb()
+const colorsIn = (page, text) => page.evaluate((t) => [...t.matchAll(/rgba?\([^)]*\)|color\([^)]*\)|oklch\([^)]*\)|oklab\([^)]*\)/g)].map((m) => {
+  const x = new OffscreenCanvas(1, 1).getContext('2d');
+  x.fillStyle = m[0];
+  x.fillRect(0, 0, 1, 1);
+  const d = x.getImageData(0, 0, 1, 1).data;
+  return d[3] < 8 ? 'transparent' : `rgb(${d[0]}, ${d[1]}, ${d[2]})`;
+}), text);
+
+test('gradients built the Tailwind way, from variables holding their stops, are converted', async () => {
+  const page = await open('twgrad', 'gradients.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  for (const id of ['#tw3', '#tw3via', '#tw4']) {
+    const image = await untilStyle(page, id, 'background-image', (v) => v && /gradient/.test(v) && !/rgb\(255, 255, 255\)|color\(srgb 1 1 1\)/.test(v), { message: `${id}: its white stop to be converted` });
+    const stops = (await colorsIn(page, image)).filter((c) => c !== 'transparent');
+    assert.ok(stops.length >= 2, `${id}: ${image}`);
+    for (const stop of stops) assert.ok(luminance(stop) < 0.1, `${id}: a dark stop, not ${stop} (in ${image})`);
+  }
+  await page.close();
+});
+
+test('...and a gradient element inside one that only sets the colors still gets none, as on the page itself', async () => {
+  const plainPage = await open('twgrad-plain', 'gradients.html', plain);
+  const before = await style(plainPage, '#tw4inner', 'background-image');
+  await plainPage.close();
+  const page = await open('twgrad-leak', 'gradients.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  await untilStyle(page, '#tw4', 'background-image', (v) => v && !/rgb\(255, 255, 255\)|color\(srgb 1 1 1\)/.test(v));
+  assert.equal(await style(page, '#tw4inner', 'background-image'), before);
+  await page.close();
+});
+
+test('a whole border or a whole background kept in one variable is converted', async () => {
+  const page = await open('wholevar', 'gradients.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  await untilColor(page, '#ruled', 'border-top-color', (c) => c && luminance(c) < 0.1, { message: 'the border to go dark' });
+  assert.equal(await style(page, '#ruled', 'border-top-width'), '2px');
+  await untilColor(page, '#underlined', 'border-bottom-color', (c) => c && luminance(c) < 0.1);
+  assert.equal(await style(page, '#underlined', 'border-top-style'), 'none');
+  await untilColor(page, '#panel', 'background-color', (c) => c && luminance(c) < 0.05, { message: 'the panel to go dark' });
+  assert.match(await style(page, '#panel', 'background-image'), /^url\("data:image\/gif/);
+  await page.close();
+});

@@ -416,8 +416,7 @@ test('a variable that may hold a relative url() is never read from our styleshee
   assert.equal(rw('border-image-source', 'var(--photo)', loose()), false);
 });
 
-test('background: var(--x) is left alone when --x holds several things at once, or leads somewhere unknown', () => {
-  assert.deepEqual(cssvalue.shorthand('background', 'var(--everything)', loose()), []);
+test('background: var(--x) is left alone when --x leads somewhere unknown', () => {
   assert.deepEqual(cssvalue.shorthand('background', 'var(--chained)', loose()), []);
 });
 
@@ -509,4 +508,95 @@ test('a fallback that is itself a variable is followed', () => {
 test('a variable nobody defines, with no fallback, is still left alone', () => {
   assert.deepEqual(cssvalue.shorthand('background', 'var(--never-defined)', loose()), []);
   assert.equal(rw('background-image', 'var(--never-defined)', loose()), false);
+});
+
+// ---- variables that hold a stretch of a longer value (gradient stops, a whole border) ----------------
+// Such a variable gets a converted copy too (--dimsum-<b|f|e>s-name), but only once something
+// asks for it: `want` is called where one is read, `wanted` says which have been asked for.
+
+for (const name of ['--tw-gradient-from', '--tw-gradient-to']) shapes[name] = { color: true, image: false, compound: true, relurl: false, open: false };
+const seq = (extra = {}) => {
+  const asked = [];
+  const wanted = new Map();
+  const want = (name, family) => { asked.push(`${name}:${family}`); if (!wanted.has(name)) wanted.set(name, new Set()); wanted.get(name).add(family); };
+  return { asked, wanted, ctx: loose({ want, wanted, ...extra }) };
+};
+
+test('a variable inside a gradient that is not a plain color is read through its converted copy, and asked for', () => {
+  const t = seq();
+  assert.equal(rw('background-image', 'linear-gradient(to right, var(--tw-gradient-stops))', t.ctx), 'linear-gradient(to right, var(--dimsum-bs-tw-gradient-stops, var(--tw-gradient-stops)))');
+  assert.deepEqual(t.asked, ['--tw-gradient-stops:s']);
+  // a plain color in there is converted as ever; a variable that by its name holds no color is left alone
+  const u = seq();
+  const out = rw('background-image', 'linear-gradient(var(--angle-position), var(--surface), #fff)', u.ctx);
+  assert.ok(out.startsWith('linear-gradient(var(--angle-position), var(--dimsum-b-surface, okl'), out);
+  assert.ok(out.endsWith(`, ${SURFACE})`), out);
+  assert.deepEqual(u.asked, []);
+});
+
+test('once asked for, a stretch of a value gets its converted copy where it is defined (tailwind 3 gradients)', () => {
+  const t = seq();
+  t.ctx.want('--tw-gradient-from', 's');
+  t.ctx.want('--tw-gradient-stops', 's');
+  t.asked.length = 0;
+  const from = decl(cssvalue.variants('--tw-gradient-from', '#fff var(--tw-gradient-from-position)', t.ctx));
+  assert.equal(from['--dimsum-bs-tw-gradient-from'], `${SURFACE} var(--tw-gradient-from-position)`);
+  assert.equal(from['--dimsum-fs-tw-gradient-from'], 'initial', 'where converting changes nothing (white as text stays white) the copy says so: read the original');
+  const stops = decl(cssvalue.variants('--tw-gradient-stops', 'var(--tw-gradient-from), #ffffff 50%, var(--tw-gradient-to)', t.ctx));
+  assert.equal(stops['--dimsum-bs-tw-gradient-stops'], `var(--dimsum-bs-tw-gradient-from, var(--tw-gradient-from)), ${SURFACE} 50%, var(--dimsum-bs-tw-gradient-to, var(--tw-gradient-to))`);
+  assert.deepEqual([...new Set(t.asked)], ['--tw-gradient-from:s', '--tw-gradient-to:s'], 'and asks for the ones it is made of');
+});
+
+test('nobody asked: no copy', () => {
+  const t = seq();
+  assert.deepEqual(cssvalue.variants('--tw-gradient-from', '#fff var(--tw-gradient-from-position)', t.ctx), []);
+});
+
+test('a stretch given as the fallback of another variable is converted in place (tailwind 4 gradients)', () => {
+  const t = seq();
+  t.ctx.want('--tw-gradient-stops', 's');
+  const v4 = 'var(--tw-gradient-via-stops, var(--tw-gradient-position), var(--surface) var(--tw-gradient-from-position), #fff var(--tw-gradient-to-position))';
+  const out = decl(cssvalue.variants('--tw-gradient-stops', v4, t.ctx))['--dimsum-bs-tw-gradient-stops'];
+  assert.ok(out.startsWith('var(--dimsum-bs-tw-gradient-via-stops, var(--tw-gradient-via-stops, var(--tw-gradient-position), var(--dimsum-b-surface, okl'), out);
+  assert.ok(out.endsWith(`var(--tw-gradient-from-position), ${SURFACE} var(--tw-gradient-to-position)))`), out);
+});
+
+test('a stretch with a relative url in it gets no copy', () => {
+  const t = seq();
+  t.ctx.want('--hero', 's');
+  assert.deepEqual(cssvalue.variants('--hero', 'url(img/a.png) no-repeat #fff', t.ctx), []);
+  const abs = decl(cssvalue.variants('--hero', 'url(https://x.example/a.png) no-repeat #fff', t.ctx));
+  assert.equal(abs['--dimsum-bs-hero'], `url("https://x.example/a.png") no-repeat ${SURFACE}`);
+});
+
+test('background: var(--x), where --x holds a whole background, is repeated through the converted copy', () => {
+  const t = seq();
+  assert.deepEqual(cssvalue.shorthand('background', 'var(--everything)', t.ctx), [{ prop: 'background', value: 'var(--dimsum-bs-everything, var(--everything))' }]);
+  assert.deepEqual(t.asked, ['--everything:s']);
+  // ...unless a relative url may be in there, or it leads somewhere unknown
+  shapes['--everything-rel'] = { color: true, image: false, compound: true, relurl: true, open: false };
+  shapes['--everything-open'] = { color: true, image: false, compound: true, relurl: false, open: true };
+  assert.deepEqual(cssvalue.shorthand('background', 'var(--everything-rel)', seq().ctx), []);
+  assert.deepEqual(cssvalue.shorthand('background', 'var(--everything-open)', seq().ctx), []);
+});
+
+test('border: var(--x), where --x holds a whole border, is repeated through the converted copy - not painted in the text color', () => {
+  shapes['--hairline'] = { color: true, image: false, compound: true, relurl: false, open: false };
+  const t = seq();
+  assert.deepEqual(cssvalue.shorthand('border', 'var(--hairline)', t.ctx), [{ prop: 'border', value: 'var(--dimsum-es-hairline, var(--hairline))' }]);
+  assert.deepEqual(cssvalue.shorthand('border-bottom', 'var(--hairline)', seq().ctx), [{ prop: 'border-bottom', value: 'var(--dimsum-es-hairline, var(--hairline))' }]);
+  t.ctx.want('--hairline', 's');
+  assert.equal(decl(cssvalue.variants('--hairline', '1px solid #ffffff', t.ctx))['--dimsum-es-hairline'], `1px solid ${EDGE}`);
+});
+
+test('--a: var(--b), where --b holds a stretch of a value: the copy of --a reads the copy of --b', () => {
+  shapes['--stops'] = { color: false, image: false, compound: true, relurl: false, open: false };
+  const t = seq({ families: new Map([['--stops', new Set(['s'])]]) });
+  t.ctx.want('--mine', 's');
+  const out = decl(cssvalue.variants('--mine', 'var(--stops)', t.ctx));
+  assert.equal(out['--dimsum-bs-mine'], 'var(--dimsum-bs-stops, var(--stops))');
+  // and with a fallback, as Tailwind 4 writes it
+  t.ctx.want('--mine2', 's');
+  const v4 = decl(cssvalue.variants('--mine2', 'var(--stops, to right, #fff 0%, #fff 100%)', t.ctx));
+  assert.equal(v4['--dimsum-bs-mine2'], `var(--dimsum-bs-stops, var(--stops, to right, ${SURFACE} 0%, ${SURFACE} 100%))`);
 });

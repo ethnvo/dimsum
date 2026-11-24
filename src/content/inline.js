@@ -23,7 +23,7 @@
   const seen = new Set(); // attribute texts already handled
   const rules = new Set(); // rule texts already in the sheet
 
-  const ctx = (kind) => ({ theme, baseURL: document.baseURI, varType: D.engine.varType, varShape: D.engine.varShape, onLoose: D.engine.onLoose, noCopies: D.engine.noCopies, families: D.engine.families, onFamily: D.engine.onFamily, copies: D.engine.copiesOn(), unknown: null, tally: null, kind, touched: { n: 0 } });
+  const ctx = (kind) => ({ theme, baseURL: document.baseURI, varType: D.engine.varType, varShape: D.engine.varShape, onLoose: D.engine.onLoose, want: D.engine.want, wanted: D.engine.wanted, isolate: D.engine.isolate, noCopies: D.engine.noCopies, families: D.engine.families, onFamily: D.engine.onFamily, copies: D.engine.copiesOn(), unknown: null, tally: null, kind, touched: { n: 0 } });
   // for use inside a double-quoted CSS string: quotes, backslashes and every control character
   const quote = (s) => s.replace(/["\\]/g, '\\$&').replace(/[\x00-\x1f\x7f]/g, (ch) => `\\${ch.charCodeAt(0).toString(16)} `);
 
