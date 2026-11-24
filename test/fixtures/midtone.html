@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>A first screen in a color that is neither dark nor light</title>
+<style>
+  html, body { margin: 0; }
+  section { box-sizing: border-box; padding: 30px; }
+  /* a teal as light as a mid gray: too light to count as dark, too dark to count as light */
+  .hero { height: 86vh; background: #007d9c; color: #fff; }
+  .cta { background: #fff; color: #000; border: 0; padding: 8px 14px; }
+  /* ?kind=dark: the site's own dark theme - white words on the teal, dark sections below, a few light tiles */
+  .k-dark { background: #202224; color: #f0f0f0; }
+  .k-dark .more { height: 300vh; }
+  .k-dark .tile { display: inline-block; width: 160px; height: 90px; margin: 10px; background: #e0e0e0; }
+  /* ?kind=light: an ordinary light site with the same teal across its first screen */
+  .k-light { background: #fff; color: #111; }
+  .k-light .more { height: 300vh; }
+  /* ?kind=inked: a light page, one screen long, with dark words on a pale-ish teal */
+  .k-inked { background: #fff; color: #111; }
+  .k-inked .hero { background: #5fa8bb; color: #111; }
+</style>
+</head>
+<body>
+<script>
+  const kind = new URLSearchParams(location.search).get('kind') || 'dark';
+  document.body.className = `k-${kind}`;
+  document.body.insertAdjacentHTML('beforeend', '<section class="hero"><h1>Build simple, secure, scalable systems</h1><button class="cta" id="cta">Get started</button></section>' + (kind === 'inked' ? '' : '<section class="more" id="more"><h2>Companies</h2><div class="tile"></div><div class="tile"></div><div class="tile"></div><p id="words">Words in the page colors.</p></section>'));
+</script>
+</body>
+</html>

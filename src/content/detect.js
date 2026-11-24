@@ -148,6 +148,21 @@
   }
   const over = (top, under) => [0, 1, 2].map((i) => top[3] * top[i] + (1 - top[3]) * under[i]);
 
+  // Which side a surface of lightness `L` is on: -1 dark, 1 light, 0 neither.
+  // A band of color that is neither dark nor light (a teal, a strong blue) is judged by what
+  // is written on it: white words on teal are a dark surface as far as a dark theme goes -
+  // the site has made it one - and dark words on it a light one. `el`: what is on top there.
+  const INK_LIGHT = 0.75;
+  const INK_DARK = 0.45;
+  function sideOf(L, el) {
+    if (L < DARK_BELOW) return -1;
+    if (L > LIGHT_ABOVE) return 1;
+    const ink = el ? parseComputed(getComputedStyle(el).color) : null;
+    if (!ink || ink[3] < 0.4) return 0;
+    const l = lightness(ink);
+    return l >= INK_LIGHT ? -1 : l <= INK_DARK ? 1 : 0;
+  }
+
   // ---- a backdrop pinned to the window ----------------------------------------------------------
   // Some pages paint nothing on <html> or <body> and get their color from one sheet fixed to
   // the window, behind the content that scrolls over it. Wherever the page paints nothing
@@ -337,9 +352,10 @@
         if (L === null) continue;
         if (L === undefined) L = fallback;
         row.known++;
-        if (L < DARK_BELOW) row.dark++;
+        const side = sideOf(L, note.el);
+        if (side < 0) row.dark++;
         else {
-          if (L > LIGHT_ABOVE) row.light++;
+          if (side > 0) row.light++;
           if (note.el) row.proof.push(new WeakRef(note.el));
         }
       }
@@ -479,9 +495,10 @@
         if (L === undefined) L = fallback;
         else painted++;
         known++;
-        if (L < DARK_BELOW) dark++;
+        const side = sideOf(L, els[0] || note.el);
+        if (side < 0) dark++;
         else {
-          if (L > LIGHT_ABOVE) light++;
+          if (side > 0) light++;
           if (note.el) proof.add(note.el);
         }
         const top = els[0];

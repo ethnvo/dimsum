@@ -302,6 +302,26 @@ test('a site that turns itself dark with a script in its body is let go again, l
   await again.close();
 });
 
+test('a first screen in a mid-tone color with white words on it belongs to a dark design: such a dark site is left alone', { timeout: 60000 }, async () => {
+  const page = await open('midtone-dark', 'midtone.html?kind=dark');
+  await settled('midtone-dark');
+  await page.waitForTimeout(2000);
+  const st = await state(browser, 'midtone-dark.localhost');
+  assert.equal(st.verdict, 'dark', JSON.stringify(st.look));
+  assert.equal(st.active, false);
+  assert.equal(await colorOf(page, '.tile', 'background-color'), 'rgb(224, 224, 224)', 'its light tiles stay as the site made them');
+  await page.close();
+});
+
+test('...while a light site with the same colored first screen is still converted, and so is one with dark words on its color', { timeout: 60000 }, async () => {
+  const light = await open('midtone-light', 'midtone.html?kind=light');
+  await untilColor(light, 'body', 'background-color', SURFACE, { message: 'the light site under its teal first screen to be converted' });
+  await light.close();
+  const inked = await open('midtone-inked', 'midtone.html?kind=inked');
+  await untilColor(inked, 'body', 'background-color', SURFACE, { message: 'the light page with dark words on teal to be converted' });
+  await inked.close();
+});
+
 test('a long light page under a solid dark interstitial is not taken for a dark page', { timeout: 40000 }, async () => {
   const page = await open('scrim-long', 'scrim.html?kind=solid&long');
   await untilColor(page, 'body', 'background-color', SURFACE, { timeout: 8000, message: 'the page behind the interstitial to be converted' });
