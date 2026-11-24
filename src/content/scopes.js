@@ -161,15 +161,33 @@
     undefinedHosts.clear();
   }
 
+  // Brings every style in the page up to date, here and now. (Asking for one element's computed
+  // style only settles that element; laying the page out settles them all.)
+  const flush = () => void (document.documentElement && document.documentElement.offsetWidth);
+
+  // Runs fn - something that changes colors all over the page at once - without any of the
+  // page's transitions starting because of it. Colors changing under a page that animates color
+  // changes would otherwise fade (some of them, each at its own pace) and the page would be
+  // told about transitions it never asked for. Durations are forced to zero for the moment,
+  // which leaves transitions that are already running alone; styles are settled before and
+  // after, so that the page's own pending changes still animate as it meant them to.
+  function quietly(fn) {
+    if (withoutUsDepth || !quiet || !running) return fn();
+    withoutUsDepth++;
+    flush();
+    quiet.disabled = false;
+    try {
+      return fn();
+    } finally {
+      flush();
+      quiet.disabled = true;
+      withoutUsDepth--;
+    }
+  }
+
   // Runs fn with every sheet of ours switched off, so it sees the page as the site styled it.
-  //
-  // Switching sheets off and on changes colors, and pages animate color changes. Left alone,
-  // fn would read the first frame of a fade (still our color), the page would be told about
-  // transitions it never asked for, and the way back would flicker. So for the duration no
-  // transition can start: durations are forced to zero, which leaves transitions that are
-  // already running untouched. Styles are brought up to date before and after, so the page's
-  // own pending changes still animate, and ours are fully undone before transitions come back.
-  const flush = () => void (document.documentElement && getComputedStyle(document.documentElement).opacity);
+  // Switching them off and on changes colors: done quietly (see above), or fn would read the
+  // first frame of a fade - our own color.
   function withoutUs(fn) {
     if (withoutUsDepth) return fn();
     const on = [];
@@ -179,18 +197,14 @@
       }
     }
     if (!on.length) return fn(); // nothing of ours is styling the page
-    withoutUsDepth++;
-    flush();
-    if (quiet) quiet.disabled = false;
-    for (const s of on) s.disabled = true;
-    try {
-      return fn();
-    } finally {
-      for (const s of on) s.disabled = false;
-      flush();
-      if (quiet) quiet.disabled = true;
-      withoutUsDepth--;
-    }
+    return quietly(() => {
+      for (const s of on) s.disabled = true;
+      try {
+        return fn();
+      } finally {
+        for (const s of on) s.disabled = false;
+      }
+    });
   }
 
   D.scopes = {
@@ -201,6 +215,7 @@
     applyAll,
     createSheet,
     withoutUs,
+    quietly,
     isOurs: (sheet) => ours.has(sheet),
     rootOf, // an element's shadow root, open or closed, or null
     isRunning: () => running,

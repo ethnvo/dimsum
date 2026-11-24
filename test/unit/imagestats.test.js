@@ -234,3 +234,34 @@ test('a light drawing on transparency (white lines, pale fills) is already fine 
   const r = judge(64, 48, (x, y) => (box(x, y, 8, 8, 40, 30) ? [230, 240, 255] : box(x, y, 42, 12, 60, 14) ? [255, 255, 255] : [0, 0, 0, 0]));
   assert.equal(r.kind, 'none');
 });
+
+// ---- cut-outs that are dark, but not line art ----------------------------------------------------------
+
+test('a flat dark-red shape on transparency is not a glyph: flipping it would turn it pink', () => {
+  const r = judge(64, 48, (x, y) => (Math.hypot((x - 32) / 22, (y - 24) / 16) <= 1 ? [120, 12, 20] : [0, 0, 0, 0]));
+  assert.notEqual(r.kind, 'glyph');
+});
+
+test('a person cut out of a photo, dark hair and trousers and all, is not something to put on paper', () => {
+  // about 40% of it dark; a bright face and jersey
+  const r = judge(64, 48, (x, y) => {
+    if (!box(x, y, 22, 2, 42, 46)) return [0, 0, 0, 0];
+    if (y < 10) return [30 + (noise(x, y) >> 2), 22, 18]; // hair
+    if (y < 18) return [224, 172 + (noise(x, y) >> 2), 140]; // face
+    if (y < 34) return [200 + (noise(y, x) >> 1), 40, 50]; // jersey
+    return [28, 30 + (noise(x, y) >> 2), 44]; // trousers
+  });
+  assert.equal(r.kind, 'none');
+});
+
+test('paper says why: lettering on a drawing, or a thing that is dark nearly all over', () => {
+  assert.equal(judge(64, 48, diagram).why, 'ink');
+  const mouse = judge(64, 48, (x, y) => {
+    const d = Math.hypot((x - 32) / 20, (y - 24) / 14);
+    if (d > 1) return [0, 0, 0, 0];
+    const v = 20 + Math.round(70 * (1 - d)) + (noise(x, y) >> 2);
+    return [v, v, v + 3, d > 0.93 ? 150 : 255];
+  });
+  assert.equal(mouse.kind, 'paper');
+  assert.equal(mouse.why, 'dark');
+});

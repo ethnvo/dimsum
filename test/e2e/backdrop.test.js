@@ -114,6 +114,26 @@ test('...and for one set in a style attribute, or named by a variable: dark enou
   await page.close();
 });
 
+test('a photo behind words the site made white itself, or behind nothing but a caption next to it, is not washed', async () => {
+  const page = await openOvertext();
+  await untilStyle(page, '#sky-banner', 'background-image', (v) => /gradient/.test(v), { message: 'the banner with our words on it to get its wash (so the page has been gone over)' });
+  await page.waitForTimeout(600);
+  assert.doesNotMatch(await style(page, '#sky-own', 'background-image'), /gradient/);
+  assert.doesNotMatch(await style(page, '#thumb', 'background-image'), /gradient/);
+  await page.close();
+});
+
+test('the wash for a picture named on one element stays on that element, and on top of the shadow the page gave it', async () => {
+  const page = await openOvertext();
+  const shadow = await untilStyle(page, '#hero2', 'box-shadow', (v) => /inset/.test(v), { timeout: 8000, message: '#hero2 to get its wash' });
+  const ring = await style(page, '#card-plain', 'box-shadow'); // the page's red ring, as converted
+  assert.match(ring, /^rgb\(2\d\d, 0, 0\) 0px 0px 0px 4px$/);
+  assert.ok(shadow.endsWith(`, ${ring}`), `its own ring is still there: ${shadow}`);
+  await page.waitForTimeout(600);
+  for (const id of ['#card-plain', '#card-dark']) assert.equal(await style(page, id, 'box-shadow'), ring, `${id} keeps exactly the shadow it had`);
+  await page.close();
+});
+
 test('a video or a canvas with words on it that we turned light is darkened too; one with white words of its own, or none, is not', async () => {
   const page = await openOvertext();
   for (const id of ['vid', 'cv']) {

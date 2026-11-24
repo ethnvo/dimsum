@@ -81,6 +81,18 @@ test('where the page forbids data: images, plain dimming is used and the page he
   }
 });
 
+test('a policy in a <meta> tag is honored even when the page is one we already know and start on at once', async () => {
+  for (const visit of ['first', 'second']) {
+    const page = await open('imgmeta-late', 'images-meta-late.html');
+    const f = await untilDimmed(page, '#product');
+    assert.match(f, /^brightness\(/, `${visit} visit: ${f.slice(0, 40)}`);
+    await page.waitForTimeout(400);
+    assert.deepEqual(await page.evaluate(() => window.violations), [], `${visit} visit`);
+    await waitFor(() => page.evaluate(() => localStorage.getItem('dimsum') === 'l'), { message: 'the site to be remembered as light' });
+    await page.close();
+  }
+});
+
 test('where the page allows data: images, the color-keeping filter is used, again without a violation', async () => {
   const page = await open('imgcsp-data', 'images-csp.html?csp=data');
   const f = await untilDimmed(page, '#product');
@@ -128,6 +140,9 @@ test('on a site that is already dark, a diagram gets paper where it sits on the 
   await untilColor(page, '#diagram-dark', 'background-color', (c) => c && c !== 'rgba(0, 0, 0, 0)', { message: 'the diagram on the dark page to get a backing' });
   await page.waitForTimeout(300);
   assert.equal(await style(page, '#diagram-on-card', 'background-color'), 'rgba(0, 0, 0, 0)');
+  // a dark product the site itself shows on its dark page is the site's business
+  assert.equal(await style(page, '#cutout-dark', 'background-color'), 'rgba(0, 0, 0, 0)');
+  assert.equal(await style(page, '#cutout-dark', 'filter'), 'none');
   await page.close();
 });
 

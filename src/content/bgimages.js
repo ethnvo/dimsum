@@ -39,15 +39,16 @@
   // how strong a wash a picture of this lightness needs for light text to be read on it
   const washFor = (light) => Math.max(0.3, Math.min(0.75, 1 - 0.36 / light));
 
-  // Does anything this rule paints the picture behind have words in it? (The words will have
-  // been turned light: a bright picture behind them has to go dark.)
-  function holdsText(selector, el) {
-    if (el) return D.images.hasText(el);
+  // Does anything this rule paints the picture behind carry words that we turned light? (Then a
+  // bright picture behind them has to go dark. Words the site made light itself, words with a
+  // backing of their own and words that only stand next to the picture do not count.)
+  function holdsOurText(selector, el) {
+    if (el) return D.images.hasOurText(el);
     if (selector == null) return false;
     try {
       let seen = 0;
-      for (const el of document.querySelectorAll(selector.replace(PSEUDO, ''))) {
-        if (D.images.hasText(el)) return true;
+      for (const match of document.querySelectorAll(selector.replace(PSEUDO, ''))) {
+        if (D.images.hasOurText(match)) return true;
         if (++seen >= 4) break;
       }
     } catch {
@@ -161,7 +162,7 @@
       const v = e.verdict;
       if (v.kind === 'glare') return wash(url, v.amount);
       // an ordinary photo, but a bright one, with words on it
-      if (v.kind === 'none') return v.light >= 0.5 && D.engine.isActive() && holdsText(selector, el) ? washOf(url, washFor(v.light)) : null;
+      if (v.kind === 'none') return v.light >= 0.5 && D.engine.isActive() && holdsOurText(selector, el) ? washOf(url, washFor(v.light)) : null;
       if (v.kind !== 'glyph') return null;
       if (e.flipKey === theme.key) return e.flip;
       if (onLate) e.late.add(onLate);
@@ -219,6 +220,24 @@
   const quote = (text) => text.replace(/["\\]/g, '\\$&').replace(/[\x00-\x1f\x7f]/g, (ch) => `\\${ch.charCodeAt(0).toString(16)} `);
   const judged = new Set(); // selectors (narrowed to one element's style text where that names the picture) already dealt with
 
+  // An inset wash over the picture behind `target`, on top of whatever shadow the page gave it.
+  function washRule(target, el, light) {
+    const [cr, cg, cb] = color.transform('bg', [255, 255, 255, 1], theme).map(Math.round);
+    const own = getComputedStyle(el).boxShadow;
+    const wash = `inset 0 0 0 200vmax rgba(${cr}, ${cg}, ${cb}, ${+washFor(light || 0.9).toFixed(2)})`;
+    return `${target}{box-shadow:${wash}${own && own !== 'none' ? `, ${own}` : ''} !important}`;
+  }
+  function addWash(rule) {
+    washes ||= scopes.createSheet();
+    try {
+      washes.insertRule(rule, washes.cssRules.length);
+      scopes.apply(document);
+    } catch {
+      /* a selector that only works where it was written (nesting): let it be */
+    }
+  }
+  const isBright = (v) => v.kind === 'glare' || (v.kind === 'none' && v.light >= 0.5);
+
   function survey() {
     if (!theme || !D.engine.isActive()) return;
     for (const [selector, state] of watched) {
@@ -230,36 +249,42 @@
         watched.set(selector, 'asked');
         continue;
       }
-      let seen = 0;
+      // the elements this rule paints a picture behind (a sample of them)
+      const framed = [];
       for (const el of els) {
-        if (++seen > 8) break;
+        if (framed.length >= 8) break;
         const r = el.getBoundingClientRect();
         if (r.width < 120 || r.height < 20 || r.width * r.height < 6000) continue; // (an icon, not a backdrop)
         const m = /^url\("([^"]+)"\)$/.exec(getComputedStyle(el).backgroundImage);
-        if (!m || !D.images.hasText(el)) continue;
-        watched.set(selector, 'asked');
-        // The same class often frames a different picture on every element, each named in
-        // that element's own style attribute: then the answer is for that element only.
-        const own = el.getAttribute('style');
-        const target = own && own.includes('url(') && own.length < 2000 ? `${selector}[style="${quote(own)}"]` : selector;
-        if (judged.has(target)) continue;
-        judged.add(target);
-        const forTheme = theme;
-        D.images.judgeUrl(m[1]).then((v) => {
-          if (theme !== forTheme || !D.engine.isActive()) return;
-          const bright = v.kind === 'glare' || (v.kind === 'none' && v.light >= 0.5);
-          if (!bright) return;
-          const [cr, cg, cb] = color.transform('bg', [255, 255, 255, 1], theme).map(Math.round);
-          const rule = `${target}{box-shadow:inset 0 0 0 200vmax rgba(${cr}, ${cg}, ${cb}, ${+washFor(v.light || 0.9).toFixed(2)}) !important}`;
-          washes ||= scopes.createSheet();
-          try {
-            washes.insertRule(rule, washes.cssRules.length);
-            scopes.apply(document);
-          } catch {
-            /* a selector that only works where it was written (nesting): let it be */
-          }
-        });
+        if (m) framed.push({ el, url: m[1] });
       }
+      if (!framed.length) continue;
+      watched.set(selector, 'asked');
+      const forTheme = theme;
+      const live = () => theme === forTheme && D.engine.isActive();
+      // The same class often frames a different picture on every element, each named in that
+      // element's own style attribute (or the element has an id): then each gets its own answer.
+      // Otherwise the answer is for the rule as a whole - and only if it holds for every
+      // element looked at.
+      const shared = [];
+      for (const { el, url } of framed) {
+        const own = el.getAttribute('style');
+        const mark = own && own.includes('url(') && own.length < 2000 ? `[style="${quote(own)}"]` : el.id ? `#${CSS.escape(el.id)}` : null;
+        if (!mark) {
+          shared.push({ el, url });
+          continue;
+        }
+        const target = `:is(${selector})${mark}`;
+        if (judged.has(target) || !D.images.hasOurText(el)) continue;
+        judged.add(target);
+        D.images.judgeUrl(url).then((v) => live() && isBright(v) && addWash(washRule(target, el, v.light)));
+      }
+      if (!shared.length || judged.has(selector) || !shared.every(({ el }) => D.images.hasOurText(el))) continue;
+      judged.add(selector);
+      Promise.all(shared.map(({ url }) => D.images.judgeUrl(url))).then((verdicts) => {
+        if (!live() || !verdicts.every(isBright)) return;
+        addWash(washRule(`:is(${selector})`, shared[0].el, Math.max(...verdicts.map((v) => v.light || 0.9))));
+      });
     }
   }
   function clear() {

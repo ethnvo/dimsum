@@ -100,14 +100,17 @@
       const lines = s.softFrac >= 0.18;
       const drawing = lines || !!(hints && hints.drawing);
       const oneTone = s.spreadL <= 0.04; // no shading: one flat color, or all thin strokes
-      if (s.darkFrac >= 0.6 && s.meanL < 0.4 && (lines || oneTone)) return { kind: 'glyph', amount: 1 };
+      // dark ink without much color to it: flipped, it reads as the same thing in light ink
+      // (a dark red or navy shape would come out pink or sky blue)
+      if (s.darkFrac >= 0.6 && s.meanL < 0.4 && s.meanC <= 0.08 && (lines || oneTone)) return { kind: 'glyph', amount: 1 };
       // black lines with gray or white fills and no color flip cleanly, white boxes and all
       if (lines && s.meanC <= 0.025 && s.darkFrac >= 0.2) return { kind: 'glyph', amount: 1 };
       // a drawing in colors, with black lettering or lines (which, reduced to a thumbnail, is
       // very little ink: where it is known to be a drawing, a trace of it is enough)
-      if (drawing && s.blackFrac >= (hints && hints.drawing ? 0.008 : 0.03)) return { kind: 'paper', amount: +s.blackFrac.toFixed(2) };
-      // a dark thing cut out of its photo
-      if (s.darkFrac >= 0.3) return { kind: 'paper', amount: +s.darkFrac.toFixed(2) };
+      if (drawing && s.blackFrac >= (hints && hints.drawing ? 0.008 : 0.03)) return { kind: 'paper', why: 'ink', amount: +s.blackFrac.toFixed(2) };
+      // a thing that is dark nearly all over, cut out of its photo: a dark page swallows it whole
+      // (one that is merely dark in parts - a person with dark hair - stands out well enough)
+      if (s.darkFrac >= 0.6 && s.meanL < 0.4) return { kind: 'paper', why: 'dark', amount: +s.darkFrac.toFixed(2) };
       return none;
     }
     // White all around the frame with a real share of the picture, or simply mostly white.

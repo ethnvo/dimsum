@@ -342,6 +342,48 @@ test('looking at a converted page starts no transitions on it, and leaves a runn
   await page.close();
 });
 
+test('darkening a page does not set off the color fades the page has declared', async () => {
+  const page = await open('fade-switch', 'transitions.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  await page.waitForTimeout(600);
+  assert.deepEqual(await page.evaluate(() => window.runs), [], 'no transition ran because of us');
+  assert.equal(await colorOf(page, '#one', 'background-color'), await page.evaluate(() => [...window.frames].pop()), 'and the page was not caught half-way through one');
+  await page.close();
+});
+
+test('a look does not swallow a transition the page asked for a moment earlier', { timeout: 60000 }, async () => {
+  const page = await open('fade-pending', 'transitions.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  await page.waitForTimeout(800);
+  await page.evaluate(() => window.startBlinking());
+  const until = Date.now() + 3500;
+  let looks = 0;
+  while (Date.now() < until) {
+    await look('fade-pending');
+    looks++;
+  }
+  await page.evaluate(() => window.stopBlinking());
+  await page.waitForTimeout(250);
+  const { toggles, blinks } = await page.evaluate(() => ({ toggles: window.toggles, blinks: window.blinks }));
+  assert.ok(looks > 20, `only ${looks} looks`);
+  assert.ok(blinks >= toggles - 1, `${blinks} transitions for ${toggles} toggles, with ${looks} looks in between`);
+  await page.close();
+});
+
+test('a look waits for a color fade of the page that is under way, instead of cutting it short', { timeout: 60000 }, async () => {
+  const page = await open('fade-running', 'transitions.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  await page.waitForTimeout(800);
+  await page.evaluate(() => window.startSlowFade());
+  await page.waitForTimeout(400);
+  // something that normally gets the page looked at right away: a theme-ish class on <body>
+  await page.evaluate(() => document.body.classList.add('theme-fresh'));
+  await page.waitForTimeout(2500);
+  assert.deepEqual(await page.evaluate(() => window.slowLog), [], 'the fade was neither cancelled nor cut short');
+  assert.ok((await page.evaluate(() => document.getElementById('slow').getAnimations().length)) >= 1, 'and is still going');
+  await page.close();
+});
+
 // ---- noticing changes: promptly when something happens, not at all when nothing does ---------------
 
 test('scrolling a light part of a dark page into view darkens it within a moment', async () => {
@@ -417,5 +459,26 @@ test('a light page drawn inside web components is seen as light, whatever the pa
   await waitFor(async () => (await state(browser, 'shadowlight.localhost'))?.active, { message: 'the page to be converted' });
   await waitFor(() => page.evaluate(() => getComputedStyle(document.querySelector('x-app').shadowRoot.getElementById('panel')).backgroundColor === 'rgb(23, 23, 23)'), { message: 'the panel in the open shadow root to go dark' });
   await waitFor(() => page.evaluate(() => getComputedStyle(window.closedRoot.getElementById('panel2')).backgroundColor === 'rgb(23, 23, 23)'), { message: 'the panel in the closed shadow root to go dark' });
+  await page.close();
+});
+
+test('a page that keeps changing a theme-ish class on its body is still looked at - it cannot put the look off forever', { timeout: 60000 }, async () => {
+  const page = await open('busyroot', 'busy-root.html?start=night&every=200');
+  await settled('busyroot');
+  await page.waitForTimeout(2500);
+  assert.equal(await colorOf(page, '#cta', 'background-color'), WHITE, 'dark to begin with: left alone');
+  await page.evaluate(() => window.turn('day'));
+  await untilColor(page, '#stage', 'background-color', SURFACE, { timeout: 9000, message: 'the page, now light, to be converted' });
+  await page.close();
+});
+
+test('...and on a converted page those looks come less and less often while they keep saying the same', { timeout: 90000 }, async () => {
+  const page = await open('busyroot2', 'busy-root.html?start=day&every=600');
+  await untilColor(page, '#stage', 'background-color', SURFACE);
+  await page.waitForTimeout(3000);
+  const before = (await state(browser, 'busyroot2.localhost')).look.n;
+  await page.waitForTimeout(24000);
+  const after = (await state(browser, 'busyroot2.localhost')).look.n;
+  assert.ok(after - before <= 5, `${after - before} looks in 24 seconds at a page whose colors never changed`);
   await page.close();
 });

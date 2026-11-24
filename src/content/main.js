@@ -44,12 +44,14 @@
   let lastReport = '';
   let lastLook = -1e9; // when the page was last looked at
   let gap = 1200; // least time between looks nobody asked for, while our sheets are on
+  let hintGap = 1200; // ...and between looks prompted by something that smells like a theme switch
   let calm = 3000; // time between routine looks while they are off
   let judgePending = false;
   let lastFlip = -1e9;
   let looks = 0;
   let lookMs = 0;
   let expected = false; // the site just visibly switched themes: a changed verdict is no surprise
+  let lastHint = -1e9; // when that last seemed to happen
   let changed = true; // the page's DOM changed since the last look
   let rootChanged = false; // ...or something on <html> or <body> did, which is where themes get switched
   let stirred = performance.now(); // when the page last loaded something or went somewhere
@@ -66,26 +68,32 @@
   };
   let veilKey = '';
 
+  // (Like everything that changes colors under the page all at once, the veil goes up, is
+  // repainted and comes off quietly: without setting off the page's own color fades.)
   function showVeil() {
     if (veil) return;
-    veil = scopes.createSheet(veilCss());
-    veilKey = theme.key;
     if (!scopes.isRunning()) scopes.start();
-    else scopes.apply(document);
+    scopes.quietly(() => {
+      veil = scopes.createSheet(veilCss());
+      veilKey = theme.key;
+      scopes.apply(document);
+    });
     veilTimer = setTimeout(hideVeil, 3000);
   }
   // The veil may go up before the settings are in; repaint it once they are.
   function tintVeil() {
     if (veil && veilKey !== theme.key) {
-      veil.replaceSync(veilCss());
+      scopes.quietly(() => veil.replaceSync(veilCss()));
       veilKey = theme.key;
     }
   }
   function hideVeil() {
     if (!veil) return;
     clearTimeout(veilTimer);
-    veil = null;
-    scopes.apply(document);
+    scopes.quietly(() => {
+      veil = null;
+      scopes.apply(document);
+    });
     idle();
   }
 
@@ -157,9 +165,12 @@
       hideVeil(); // the veil is dark; inverted it would be a white flash
       D.filtermode.start();
     } else {
-      if (document.readyState === 'loading') showVeil();
-      engine.start(theme);
-      D.inline.start(theme);
+      // (all at once, and without setting off the color fades the page has declared)
+      scopes.quietly(() => {
+        if (document.readyState === 'loading') showVeil();
+        engine.start(theme);
+        D.inline.start(theme);
+      });
       liftVeil();
     }
     syncImages(true);
@@ -171,8 +182,10 @@
     active = false;
     if (kind === 'filter') D.filtermode.stop();
     else {
-      engine.stop();
-      D.inline.stop();
+      scopes.quietly(() => {
+        engine.stop();
+        D.inline.stop();
+      });
     }
     kind = null;
     hideVeil();
@@ -227,6 +240,18 @@
     return !evidence.length || now - stirred < SETTLING || evidenceGone();
   }
   const look = () => detect.sample(false, active);
+  const FADES = /color|background|fill|stroke|shadow|border|outline|decoration/i;
+  let fadeWaits = 0;
+  function fading() {
+    try {
+      for (const a of document.getAnimations()) {
+        if (a.transitionProperty && a.playState === 'running' && FADES.test(a.transitionProperty)) return true;
+      }
+    } catch {
+      /* no animations to ask about */
+    }
+    return false;
+  }
 
   function judge(force) {
     clearTimeout(judgeTimer);
@@ -240,10 +265,17 @@
     }
     if (cssPending()) return;
     const ours = active || veil;
+    // A color fade of the page's own that is under way would be cut short by switching our
+    // sheets off and on (its end value changes under it). Let it finish first.
+    if (ours && fadeWaits < 12 && fading()) {
+      fadeWaits++;
+      return judgeSoon(400, force);
+    }
+    fadeWaits = 0;
     if (force !== true) {
       if (ours) {
         if (!reason(now)) return;
-        const wait = (expected ? MIN_GAP : gap) - (now - lastLook);
+        const wait = (expected ? hintGap : gap) - (now - lastLook);
         if (wait > 0) return judgeSoon(wait + 20);
       } else if (now - lastLook < 150) {
         return;
@@ -269,6 +301,9 @@
 
   // `borrowed`: the answer came from the host page, it says nothing lasting about this site.
   function conclude(seen, force, borrowed) {
+    // A hint that the site switched themes gets a prompt look - but a page that keeps hinting
+    // while nothing changes is believed less and less.
+    if (expected) hintGap = verdict && verdict !== seen ? MIN_GAP : Math.min(hintGap * 2, 30000);
     if (verdict && verdict !== seen) {
       // A change right after the site visibly switched themes is the site's doing, as often as
       // the user likes. Changes out of nowhere (popups, slideshows, the detector wavering) are
@@ -467,8 +502,12 @@
       }
     }
     if (likely) {
+      if (performance.now() - lastHint > 60000) hintGap = 1200;
+      lastHint = performance.now();
       expected = true;
-      judgeSoon();
+      // (a look already on its way stays on its way: re-arming it on every change would let a
+      // page that keeps changing put it off forever)
+      if (!judgePending) judgeSoon();
     } else {
       rootChanged = true;
       if (!judgePending) judgeSoon(Math.max(1000, 10000 - (performance.now() - lastLook)));

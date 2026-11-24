@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>A page that keeps touching its body class</title>
+<style>
+  html, body { margin: 0; }
+  #stage { min-height: 100vh; padding: 30px; box-sizing: border-box; }
+  #stage.night { background: #0b0d12; color: #e8eaf0; }
+  #stage.day { background: #ffffff; color: #1a1a1a; }
+  .cta { background: #fff; color: #000; border: 0; padding: 8px 14px; }
+</style>
+</head>
+<body>
+<div id="stage"><h1>Something on the body changes all the time</h1><button class="cta" id="cta">Go</button></div>
+<script>
+  // ?start=night|day  ?every=<ms>: a class with a theme-ish name is toggled on <body> that often
+  // (a scroll state, an animation flag: it changes nothing about the colors)
+  const q = new URLSearchParams(location.search);
+  const stage = document.getElementById('stage');
+  stage.className = q.get('start') || 'day';
+  setInterval(() => document.body.classList.toggle('lightbox-ready'), Number(q.get('every') || 200));
+  window.turn = (name) => { stage.className = name; };
+</script>
+</body>
+</html>

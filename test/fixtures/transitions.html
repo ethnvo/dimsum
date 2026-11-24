@@ -8,11 +8,15 @@
   body { background: #fff; color: #111; min-height: 300vh; }
   section { padding: 40px; background: #f4f4f4; color: #222; margin: 20px; height: 60vh; }
   #mover { width: 40px; height: 40px; background: #06c; transition: transform 5s linear; }
+  #blink { width: 40px; height: 10px; background: #888; transition: opacity 60ms linear; }
+  #blink.on { opacity: 0.4; }
+  #slow { transition: color 8s linear, background-color 8s linear; }
+  #slow.changed { color: #0645ad; background-color: #fff3c4; }
 </style>
 </head>
 <body>
 <section id="one"><h1 id="title">Everything here fades between colors</h1><p id="words">Text.</p><div id="mover"></div></section>
-<section id="two"><p>More.</p></section>
+<section id="two"><p>More.</p><div id="blink"></div><p id="slow">Something that changes color slowly when asked to.</p></section>
 <script>
   // what the page itself notices of transitions starting, and every color the first section
   // is ever painted with
@@ -22,6 +26,18 @@
   const one = document.getElementById('one');
   (function watch() { window.frames.add(getComputedStyle(one).backgroundColor); requestAnimationFrame(watch); })();
   window.slide = () => { document.getElementById('mover').style.transform = 'translateX(400px)'; };
+  // a small thing toggled from a timer: every toggle has to start exactly one transition
+  const blink = document.getElementById('blink');
+  window.toggles = 0;
+  window.blinks = 0;
+  blink.addEventListener('transitionrun', (e) => { if (e.propertyName === 'opacity') window.blinks++; });
+  window.startBlinking = () => { window.blinking = setInterval(() => { blink.classList.toggle('on'); window.toggles++; }, 37); };
+  window.stopBlinking = () => clearInterval(window.blinking);
+  // a slow fade of the page's own, and everything that happens to it
+  const slow = document.getElementById('slow');
+  window.slowLog = [];
+  for (const ev of ['transitioncancel', 'transitionend']) slow.addEventListener(ev, (e) => window.slowLog.push(`${ev}:${e.propertyName}`));
+  window.startSlowFade = () => slow.classList.add('changed');
 </script>
 </body>
 </html>

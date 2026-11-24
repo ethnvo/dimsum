@@ -81,6 +81,17 @@
   // May data: images be used here? The headers are known to the worker (see csp.js); a policy
   // in a <meta> tag is in the page.
   async function askPolicy() {
+    // (a policy in a <meta> tag sits in the head: wait until the head has been read)
+    if (!document.body) {
+      await new Promise((resolve) => {
+        const mo = new MutationObserver(() => {
+          if (!document.body) return;
+          mo.disconnect();
+          resolve();
+        });
+        mo.observe(document, { childList: true, subtree: true });
+      });
+    }
     const metas = () => [...document.querySelectorAll('meta[http-equiv="content-security-policy" i]')].map((m) => m.content);
     if (!D.csp.allowsDataImages(metas())) return false;
     const fromHeaders = location.protocol === 'file:' ? true : await Promise.race([D.bridge.csp(), new Promise((r) => setTimeout(r, 800, null))]);
@@ -95,7 +106,7 @@
       if (!(verdict.light >= 0.5) || !D.engine.isActive()) return;
       const over = textOver(img);
       if (over !== null && over < 0.6) return again(img);
-      if (over === null || over > textLightness + 0.03) return;
+      if (!isOurs(over)) return;
       return put(sel, `${sel}{filter:brightness(${+Math.max(0.3, Math.min(0.7, 0.34 / verdict.light)).toFixed(2)}) !important}`);
     }
     const size = Math.max(img.width, img.height);
@@ -104,6 +115,9 @@
     // The same goes for the paper under a diagram - and that only for pictures of some size:
     // a gray tile behind every icon and logo would be worse than what it cures.
     if (verdict.kind === 'paper' && (img.width < 120 || img.height < 60)) return;
+    // A site that is dark by its own design has chosen to show its cut-outs on dark: only
+    // what a dark page makes unreadable (a diagram's lettering) is ours to mend there.
+    if (verdict.kind === 'paper' && verdict.why === 'dark' && !D.engine.isActive()) return;
     if ((verdict.kind === 'glyph' || verdict.kind === 'paper') && !(detect.backdropOf(img, D.engine.isActive()) < 0.45)) return;
     // Text laid over a picture decides how far the picture may go:
     //  - dark text (on a site we are not converting) needs its picture light: hands off;
@@ -116,7 +130,7 @@
         if (applied.delete(sel)) rebuild();
         return again(img);
       }
-      underText = over !== null && D.engine.isActive() && over <= textLightness + 0.03;
+      underText = D.engine.isActive() && isOurs(over);
     }
     put(sel, ruleFor(sel, verdict, underText));
   }
@@ -155,18 +169,11 @@
     return false;
   }
 
-  // Is text laid out on top of this picture (a hero banner, a card with a caption over it)?
-  // Geometry is enough: text whose box sits inside the picture's box is either over it or hidden.
-  // Returns how light that text is (0..1, by amount of text), or null when there is none.
-  function textOver(img) {
-    const r = img.getBoundingClientRect();
-    if (r.width < 160 || r.height < 80) return null;
-    // climb past wrappers that hold only the picture (<picture>, media containers) to the
-    // nearest block that has any text in it
-    let box = img.parentElement;
-    for (let hops = 0; box && hops < 8 && !hasText(box); hops++) box = box.parentElement;
-    if (!box) return null;
-    const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+  // How light the words are that sit on the rectangle `r`, among those inside `root` (0..1, by
+  // amount of text) - or null when none do. Geometry is enough: text whose box lies inside the
+  // rectangle is either over it or hidden. Words that bring their own backing do not count.
+  function toneOfText(root, r) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
     let chars = 0;
     let light = 0;
@@ -177,7 +184,7 @@
       const t = range.getBoundingClientRect();
       if (!t.width || !t.height) continue;
       const overlap = Math.max(0, Math.min(t.right, r.right) - Math.max(t.left, r.left)) * Math.max(0, Math.min(t.bottom, r.bottom) - Math.max(t.top, r.top));
-      if (overlap < 0.5 * t.width * t.height || hasOwnBacking(n.parentElement, box)) continue;
+      if (overlap < 0.5 * t.width * t.height || hasOwnBacking(n.parentElement, root)) continue;
       const c = detect.parseComputed(getComputedStyle(n.parentElement).color);
       if (!c || c[3] < 0.3) continue;
       chars += text.length;
@@ -185,6 +192,23 @@
     }
     return chars >= 6 ? light / chars : null;
   }
+
+  // Is text laid out on top of this picture (a hero banner, a card with a caption over it)?
+  // Returns how light that text is, or null when there is none.
+  function textOver(img) {
+    const r = img.getBoundingClientRect();
+    if (r.width < 160 || r.height < 80) return null;
+    // climb past wrappers that hold only the picture (<picture>, media containers) to the
+    // nearest block that has any text in it
+    let box = img.parentElement;
+    for (let hops = 0; box && hops < 8 && !hasText(box); hops++) box = box.parentElement;
+    return box ? toneOfText(box, r) : null;
+  }
+  // The same for an element whose own background is the picture.
+  const textWithin = (el) => toneOfText(el, el.getBoundingClientRect());
+  // Words we turned from dark to light: no lighter than the theme's text, and light. (Words that
+  // were light to begin with were put on their picture by the site, to be read as they are.)
+  const isOurs = (tone) => tone !== null && tone >= 0.6 && tone <= textLightness + 0.03;
 
   function measureHere(source, w0, h0) {
     const [w, h] = imagestats.fit(w0, h0);
@@ -281,7 +305,7 @@
     if (!sel) return;
     const over = D.engine.isActive() ? textOver(el) : null;
     if (over !== null && over < 0.6) return again(el); // still dark: conversion may be on its way
-    if (over === null || over > textLightness + 0.03) {
+    if (!isOurs(over)) {
       if (applied.delete(sel)) rebuild();
       return;
     }
@@ -390,5 +414,12 @@
     else if (on && changed) reset();
   }
 
-  D.images = { configure, reset, judgeUrl, hasText, isActive: () => active };
+  D.images = {
+    configure,
+    reset,
+    judgeUrl,
+    // does this element have words on its own background that we turned from dark to light?
+    hasOurText: (el) => isOurs(textWithin(el)),
+    isActive: () => active,
+  };
 })();

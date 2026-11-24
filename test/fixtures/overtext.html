@@ -12,6 +12,12 @@
   /* the picture's address handed over in a variable, set on the element itself (as content systems do) */
   .var-banner { background-image: var(--pic); background-size: cover; color: #111; width: 440px; padding: 20px; margin: 6px; }
   .inline-banner { background-size: cover; color: #111; width: 440px; padding: 20px; margin: 6px; }
+  /* words the site made white itself; and words that only stand next to the picture */
+  .sky-own { background: url(/gen/photo-sky.png?own) center / cover; color: #fff; width: 440px; padding: 12px; margin: 6px; text-shadow: 0 1px 2px #000; }
+  .thumb { display: block; position: relative; width: 200px; height: 40px; margin: 6px 6px 30px; background: url(/gen/photo-sky.png?thumb) center / cover; color: #111; }
+  .thumb span { position: absolute; top: 100%; left: 0; }
+  /* one rule for several things, some with a picture named on the element, all with a ring of their own */
+  .card, .hero2 { background-image: var(--img); background-size: cover; box-shadow: 0 0 0 4px red; width: 300px; padding: 10px; margin: 12px 6px; color: #111; }
 </style>
 </head>
 <body>
@@ -31,6 +37,11 @@
   pen.fillStyle = '#f2f4f8';
   pen.fillRect(0, 0, 480, 110);
 </script>
+<div class="sky-own" id="sky-own">White words the site put on its photo itself</div>
+<a class="thumb" id="thumb" href="#"><span>A caption below the picture, not on it</span></a>
+<div class="hero2" id="hero2" style="--img: url(/gen/photo-sky.png?hero2)">Dark words on a picture named on the element</div>
+<div class="card" id="card-plain">A card with no picture at all</div>
+<div class="card" id="card-dark" style="--img: url(/gen/photo-dark.png?card); color: #fff">White words on a dark picture</div>
 <img id="sky-alone" src="/gen/photo-sky.png?alone" width="240" height="90" alt="">
 <a id="strip" href="#" style="display:inline-block;width:60px;height:60px;background-image:url(/gen/sprite-strip.png);background-size:60px 900px"></a>
 <a id="strip-xo" href="#" style="display:inline-block;width:60px;height:60px;background-image:url({{cdn}}/gen/sprite-strip.png);background-size:60px 900px"></a>
