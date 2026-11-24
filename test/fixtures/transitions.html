@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>A light page that animates every color change</title>
+<style>
+  /* the kind of rule sites with their own theme switch like to have */
+  *, *::before, *::after { transition: background-color 0.4s linear, color 0.4s linear, border-color 0.4s linear; }
+  html, body { margin: 0; }
+  body { background: #fff; color: #111; min-height: 300vh; }
+  section { padding: 40px; background: #f4f4f4; color: #222; margin: 20px; height: 60vh; }
+  #mover { width: 40px; height: 40px; background: #06c; transition: transform 5s linear; }
+</style>
+</head>
+<body>
+<section id="one"><h1 id="title">Everything here fades between colors</h1><p id="words">Text.</p><div id="mover"></div></section>
+<section id="two"><p>More.</p></section>
+<script>
+  // what the page itself notices of transitions starting, and every color the first section
+  // is ever painted with
+  window.runs = [];
+  document.addEventListener('transitionrun', (e) => window.runs.push(e.propertyName));
+  window.frames = new Set();
+  const one = document.getElementById('one');
+  (function watch() { window.frames.add(getComputedStyle(one).backgroundColor); requestAnimationFrame(watch); })();
+  window.slide = () => { document.getElementById('mover').style.transform = 'translateX(400px)'; };
+</script>
+</body>
+</html>

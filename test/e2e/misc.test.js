@@ -1,6 +1,6 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { serve, launch, waitFor, colorOf, untilColor, decodePng, setStorage, state, SURFACE, INK } from './harness.js';
+import { serve, launch, waitFor, colorOf, untilColor, decodePng, setStorage, state, luminance, SURFACE, INK } from './harness.js';
 
 let server, browser;
 before(async () => {
@@ -226,5 +226,188 @@ test('a dark site that briefly shows a full-screen light viewer goes back to bei
   await page.evaluate(() => window.closeViewer());
   await untilColor(page, '.cta', 'background-color', WHITE, { timeout: 60000, interval: 500 });
   assert.equal((await state(browser, 'darkmodal.localhost')).active, false);
+  await page.close();
+});
+
+// ---- pages with dark parts and light parts ---------------------------------------------------------
+
+const settled = (host) => waitFor(async () => (await state(browser, `${host}.localhost`))?.verdict, { message: 'a verdict' });
+
+test('a dark first screen with a light page below it is converted without waiting for a scroll', async () => {
+  const page = await open('mixed-hero', 'mixed.html?kind=hero');
+  await waitFor(async () => (await state(browser, 'mixed-hero.localhost'))?.active, { message: 'the page to be converted' });
+  await untilColor(page, '#words', 'color', INK, { message: 'the light part below the fold to be converted' });
+  await page.close();
+});
+
+test('reading the dark footer of a light page does not switch the conversion off', { timeout: 60000 }, async () => {
+  const page = await open('mixed-footer', 'mixed.html?kind=footer');
+  await untilColor(page, '#article', 'background-color', SURFACE);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await page.waitForTimeout(13000); // several looks at the page happen in this time
+  assert.equal(await colorOf(page, '#article', 'background-color'), SURFACE);
+  assert.equal((await state(browser, 'mixed-footer.localhost')).active, true);
+  await page.close();
+});
+
+test('a dark page with one light strip far down is left alone, and darkened only while the strip is on screen', { timeout: 60000 }, async () => {
+  const page = await open('mixed-band', 'mixed.html?kind=band');
+  await settled('mixed-band');
+  await page.waitForTimeout(1500);
+  assert.equal(await colorOf(page, '.cta', 'background-color'), WHITE);
+  assert.equal((await state(browser, 'mixed-band.localhost')).verdict, 'dark');
+  await page.evaluate(() => document.getElementById('strip').scrollIntoView({ block: 'center' }));
+  await untilColor(page, '#strip', 'background-color', SURFACE, { timeout: 8000, message: 'the strip to be darkened once it is on screen' });
+  await page.close();
+});
+
+test('a dark page with a little light just below the fold is left alone', async () => {
+  const page = await open('mixed-strip', 'mixed.html?kind=strip');
+  await settled('mixed-strip');
+  await page.waitForTimeout(1500);
+  assert.equal(await colorOf(page, '.cta', 'background-color'), WHITE);
+  assert.equal((await state(browser, 'mixed-strip.localhost')).verdict, 'dark');
+  await page.close();
+});
+
+test('light things nobody can see (collapsed, hidden, faded out, parked off the page) do not make a dark page look light', { timeout: 60000 }, async () => {
+  const page = await open('mixed-hidden', 'mixed.html?kind=hidden');
+  await settled('mixed-hidden');
+  await page.waitForTimeout(1500);
+  assert.equal((await state(browser, 'mixed-hidden.localhost')).verdict, 'dark');
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await page.waitForTimeout(7000);
+  assert.equal(await colorOf(page, '.cta', 'background-color'), WHITE);
+  assert.equal((await state(browser, 'mixed-hidden.localhost')).verdict, 'dark');
+  await page.close();
+});
+
+test('a page that sets no colors at all gets the chosen text color, not glaring white', async () => {
+  const page = await open('plain', 'plain.html');
+  await untilColor(page, '#words', 'color', INK);
+  assert.equal(await colorOf(page, '#title', 'color'), INK);
+  assert.notEqual(await colorOf(page, '#link', 'color'), INK, 'links keep their own color');
+  await page.close();
+});
+
+// ---- looking at the page must not disturb it, nor be fooled by it ---------------------------------
+
+const look = async (host) => {
+  const sw = await browser.worker();
+  return sw.evaluate(async (part) => {
+    const tab = (await chrome.tabs.query({})).find((t) => (t.url || '').includes(part));
+    return chrome.tabs.sendMessage(tab.id, { type: 'dimsum:look' }, { frameId: 0 });
+  }, `${host}.localhost`);
+};
+
+test('a page that animates its color changes is still seen as the light page it is', async () => {
+  const page = await open('fade-look', 'transitions.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  await page.waitForTimeout(700);
+  const seen = await look('fade-look');
+  assert.equal(seen.view.dark, 0, `saw ${JSON.stringify(seen.view)}`);
+  assert.equal(seen.view.light, seen.view.known);
+  await page.close();
+});
+
+test('a converted page that animates its color changes stays converted, with no flicker', { timeout: 60000 }, async () => {
+  const page = await open('fade-stay', 'transitions.html');
+  await untilColor(page, '#one', 'background-color', (c) => c && luminance(c) < 0.05);
+  await page.waitForTimeout(1000); // the fade to dark is over
+  const settledAt = await colorOf(page, '#one', 'background-color');
+  await page.evaluate(() => window.frames.clear());
+  for (let i = 0; i < 4; i++) {
+    await look('fade-stay');
+    await page.waitForTimeout(300);
+  }
+  await page.waitForTimeout(9000); // and the looks Dimsum takes on its own
+  assert.deepEqual(await page.evaluate(() => [...window.frames]), [settledAt], 'every frame painted the same converted color');
+  assert.equal((await state(browser, 'fade-stay.localhost')).active, true);
+  await page.close();
+});
+
+test('looking at a converted page starts no transitions on it, and leaves a running one alone', async () => {
+  const page = await open('fade-quiet', 'transitions.html');
+  await untilColor(page, '#one', 'background-color', (c) => c && luminance(c) < 0.05);
+  await page.waitForTimeout(1000);
+  await page.evaluate(() => { window.runs.length = 0; window.slide(); });
+  await page.waitForTimeout(300);
+  for (let i = 0; i < 3; i++) {
+    await look('fade-quiet');
+    await page.waitForTimeout(200);
+  }
+  assert.deepEqual(await page.evaluate(() => window.runs), ['transform'], 'only the page\'s own transition ran');
+  const sliding = await page.evaluate(() => document.getElementById('mover').getAnimations().length);
+  assert.equal(sliding, 1, 'the slide the page started is still going');
+  await page.close();
+});
+
+// ---- noticing changes: promptly when something happens, not at all when nothing does ---------------
+
+test('scrolling a light part of a dark page into view darkens it within a moment', async () => {
+  const page = await open('prompt-scroll', 'mixed.html?kind=band');
+  await settled('prompt-scroll');
+  await page.waitForTimeout(3500); // well past the looks taken while loading
+  await page.evaluate(() => document.getElementById('strip').scrollIntoView({ block: 'center' }));
+  await untilColor(page, '#strip', 'background-color', SURFACE, { timeout: 1800, message: 'the strip to be darkened soon after scrolling to it' });
+  await page.close();
+});
+
+test('an app that goes from a dark screen to a light one is converted right after the navigation, and released on the way back', { timeout: 60000 }, async () => {
+  const page = await open('spa-push', 'spa.html');
+  await settled('spa-push');
+  await page.waitForTimeout(3500);
+  assert.equal(await colorOf(page, '#cta', 'background-color'), WHITE, 'the dark screen is left alone');
+  await page.evaluate(() => window.go('/docs'));
+  await untilColor(page, '#card', 'background-color', (c) => c && luminance(c) < 0.05, { timeout: 2500, message: 'the light screen to be converted soon after navigating' });
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => window.go('/landing'));
+  await untilColor(page, '#cta', 'background-color', WHITE, { timeout: 6000, message: 'the dark screen to be left alone again' });
+  await page.close();
+});
+
+test('an app that swaps a light screen for a dark one without any navigation is released too', { timeout: 60000 }, async () => {
+  const page = await open('spa-silent', 'spa.html?how=silent&start=docs');
+  await untilColor(page, '#card', 'background-color', (c) => c && luminance(c) < 0.05);
+  await page.waitForTimeout(4000);
+  await page.evaluate(() => window.go('/landing'));
+  await untilColor(page, '#cta', 'background-color', WHITE, { timeout: 8000, message: 'the dark screen to be left alone' });
+  await page.close();
+});
+
+test('an app that shows a white page first and paints itself dark after loading ends up left alone', { timeout: 60000 }, async () => {
+  const page = await open('splash', 'splash.html?late=1500');
+  await page.waitForSelector('#shell');
+  await untilColor(page, '.cta', 'background-color', WHITE, { timeout: 12000, message: 'the dark app to be left alone' });
+  assert.equal((await state(browser, 'splash.localhost')).active, false);
+  await page.close();
+});
+
+test('a converted page where nothing happens is not looked at over and over', { timeout: 90000 }, async () => {
+  const page = await open('calm', 'light.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  await page.waitForTimeout(16000); // loading and its aftermath are over
+  const before = (await state(browser, 'calm.localhost')).look.n;
+  await page.waitForTimeout(20000);
+  const after = (await state(browser, 'calm.localhost')).look.n;
+  assert.equal(after, before, `looked ${after - before} more times at a page that did not change`);
+  await page.close();
+});
+
+test('a page that keeps switching between dark and light screens ends up darkened and stays that way', { timeout: 120000 }, async () => {
+  const page = await open('waver', 'waver.html?every=2600');
+  await settled('waver');
+  // long enough for it to be caught changing its mind many times
+  await waitFor(async () => {
+    const samples = [];
+    for (let i = 0; i < 6; i++) {
+      samples.push((await state(browser, 'waver.localhost')).active);
+      await page.waitForTimeout(1000);
+    }
+    return samples.every(Boolean);
+  }, { timeout: 90000, interval: 500, message: 'the page to stay darkened through three slides' });
+  await page.evaluate(() => window.stopOn('day'));
+  await page.waitForTimeout(800);
+  assert.equal(await colorOf(page, '#stage', 'background-color'), SURFACE);
   await page.close();
 });

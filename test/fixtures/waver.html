@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>A page that cannot decide</title>
+<style>
+  html, body { margin: 0; }
+  #stage { height: 100vh; padding: 30px; box-sizing: border-box; }
+  #stage.night { background: #0b0d12; color: #e8eaf0; }
+  #stage.day { background: #ffffff; color: #1a1a1a; }
+</style>
+</head>
+<body>
+<div id="stage" class="day"><h1>Full-screen slides, dark and light in turn</h1></div>
+<script>
+  // a slideshow: the whole screen alternates, and nothing on <html> or <body> says so
+  const stage = document.getElementById('stage');
+  const every = Number(new URLSearchParams(location.search).get('every') || 2600);
+  let n = 0;
+  window.timer = setInterval(() => { stage.className = ++n % 2 ? 'night' : 'day'; stage.firstElementChild.textContent = `Slide ${n}`; }, every);
+  window.stopOn = (name) => { clearInterval(window.timer); stage.className = name; };
+</script>
+</body>
+</html>

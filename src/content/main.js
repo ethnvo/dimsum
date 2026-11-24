@@ -42,11 +42,18 @@
   let flips = 0;
   let judgeTimer = 0;
   let lastReport = '';
-  let lastJudge = -1e9;
-  let judgeGap = 1200; // ms between unforced looks while our sheets are on
+  let lastLook = -1e9; // when the page was last looked at
+  let gap = 1200; // least time between looks nobody asked for, while our sheets are on
+  let calm = 3000; // time between routine looks while they are off
   let judgePending = false;
   let lastFlip = -1e9;
+  let looks = 0;
+  let lookMs = 0;
   let expected = false; // the site just visibly switched themes: a changed verdict is no surprise
+  let changed = true; // the page's DOM changed since the last look
+  let rootChanged = false; // ...or something on <html> or <body> did, which is where themes get switched
+  let stirred = performance.now(); // when the page last loaded something or went somewhere
+  let evidence = []; // weak refs to what made the page look light at the last look
 
   // ---- veil: an instant dark backdrop while the real work catches up ---------------------
 
@@ -187,20 +194,67 @@
     return false;
   }
 
-  // Looking at the page "as the site styled it" means switching our sheets off for a moment,
-  // which makes the browser restyle everything twice. Fine a few times per page, not on every
-  // class change of a busy app: `force` is for moments that matter (load milestones), the
-  // rest is rate limited, and backs off while the answer keeps coming out the same.
+  // Looking at the page "as the site styled it" costs next to nothing while none of our sheets
+  // are on. While they are, it means switching them off and on again, and the browser restyles
+  // the whole page each time - a hitch you can feel on a heavy page. So with our sheets on, a
+  // look needs a reason:
+  //   - it was asked for (`force`: load milestones, a settings change),
+  //   - the site visibly switched themes (`expected`), or changed something else on <html> or
+  //     <body>, which is where themes get switched,
+  //   - the page changed, and either what made it look light last time is gone, or we never
+  //     knew what that was, or it is still settling after a load or a navigation,
+  //   - or it has simply been a long time.
+  // Reasons that keep coming back with the same answer are heard less and less often.
+  const MIN_GAP = 1200;
+  const MAX_GAP = 60000;
+  const HEARTBEAT = 300000;
+  const SETTLING = 12000;
+  const MAX_FLIPS = 6;
+  const CALM_AFTER = 60000;
+
+  function evidenceGone() {
+    if (!evidence.length) return false;
+    let gone = 0;
+    for (const ref of evidence) {
+      const el = ref.deref();
+      if (!el || !el.isConnected || !el.checkVisibility()) gone++;
+    }
+    return gone * 2 >= evidence.length;
+  }
+  function reason(now) {
+    if (expected || rootChanged || now - lastLook > HEARTBEAT) return true;
+    if (!changed) return false;
+    return !evidence.length || now - stirred < SETTLING || evidenceGone();
+  }
+  const look = () => detect.sample(false, active);
+
   function judge(force) {
     clearTimeout(judgeTimer);
     judgePending = false;
-    if (isPdf || mode !== 'auto' || !document.body || flips > 6) return;
+    if (isPdf || mode !== 'auto' || !document.body) return;
+    const now = performance.now();
+    if (flips > MAX_FLIPS) {
+      // wavering: the page stays darkened (see conclude) until it has been quiet for a while
+      if (now - lastFlip < CALM_AFTER) return;
+      flips = 0;
+    }
     if (cssPending()) return;
     const ours = active || veil;
-    const now = performance.now();
-    if (ours && !force && now - lastJudge < judgeGap) return judgeSoon(judgeGap - (now - lastJudge) + 20);
-    lastJudge = now;
-    const seen = ours ? scopes.withoutUs(detect.sample) : detect.sample();
+    if (force !== true) {
+      if (ours) {
+        if (!reason(now)) return;
+        const wait = (expected ? MIN_GAP : gap) - (now - lastLook);
+        if (wait > 0) return judgeSoon(wait + 20);
+      } else if (now - lastLook < 150) {
+        return;
+      }
+    }
+    lastLook = now;
+    changed = false;
+    rootChanged = false;
+    const seen = ours ? scopes.withoutUs(look) : look();
+    looks++;
+    lookMs += performance.now() - now; // with our sheets on, the last restyle this causes comes later and is not in here
     if (seen === 'bare') {
       // A frame with no background of its own shows its host page: do what the host is doing.
       // (Forcing dark colors on it while the host is not ours would make Chrome back the frame
@@ -217,22 +271,30 @@
   function conclude(seen, force, borrowed) {
     if (verdict && verdict !== seen) {
       // A change right after the site visibly switched themes is the site's doing, as often as
-      // the user likes. Changes out of nowhere (a popup, or the detector wavering) are capped,
-      // but only if they come thick and fast.
+      // the user likes. Changes out of nowhere (popups, slideshows, the detector wavering) are
+      // counted, and forgotten again when they stop coming.
       const now = performance.now();
-      if (now - lastFlip > 60000) flips = 0;
+      if (now - lastFlip > CALM_AFTER) flips = 0;
       if (!expected) {
         flips++;
         lastFlip = now;
       }
-      judgeGap = 1200;
-    } else if (!force) {
-      judgeGap = Math.min(judgeGap * 2, 30000);
+      gap = MIN_GAP;
+      calm = 3000;
+    } else if (force !== true) {
+      gap = Math.min(gap * 2, MAX_GAP);
+      calm = Math.min(calm * 2, 12000);
     }
     expected = false;
+    // A page that cannot make up its mind gets darkened: on its dark screens that changes
+    // little, on its light ones a lot.
+    if (flips > MAX_FLIPS) seen = 'light';
     verdict = seen;
-    if (seen === 'light') activate();
-    else {
+    if (seen === 'light') {
+      evidence = (!borrowed && detect.last()?.evidence) || [];
+      activate();
+    } else {
+      evidence = [];
       deactivate();
       hideVeil();
     }
@@ -241,10 +303,31 @@
     report();
   }
 
-  function judgeSoon(delay = 350) {
+  function judgeSoon(delay = 350, force = false) {
     clearTimeout(judgeTimer);
     judgePending = true;
-    judgeTimer = setTimeout(judge, delay);
+    judgeTimer = setTimeout(() => judge(force), delay);
+  }
+
+  // A load milestone: worth a look whatever the cost, but not two in the same breath.
+  function milestone() {
+    stirred = performance.now();
+    const since = stirred - lastLook;
+    if ((active || veil) && since < 500) judgeSoon(520 - since, true);
+    else judge(true);
+  }
+
+  // Something happened that often comes with a change of scenery (a click, a key, a scroll,
+  // a navigation inside an app): look again shortly, and once more when things have landed.
+  // judge() decides for itself whether a look is worth its price.
+  let pokedAt = -1e9;
+  function poke() {
+    calm = 3000;
+    const now = performance.now();
+    if (mode !== 'auto' || now - pokedAt < 400) return;
+    pokedAt = now;
+    setTimeout(judge, 300);
+    setTimeout(judge, 1300);
   }
 
   function remember() {
@@ -315,7 +398,12 @@
     lastReport = key;
     D.bridge.status(state);
   }
-  const currentState = () => ({ host: topHost, mode, why, active, verdict, engine: kind, stats: kind === 'dynamic' ? engine.stats() : null });
+  // the latest look in a form that can be sent in a message
+  const lookInfo = (extra) => {
+    const last = detect.last() || {};
+    return { ...last, evidence: last.evidence ? last.evidence.length : 0, n: looks, total: Math.round(lookMs), flips, gap, ...extra };
+  };
+  const currentState = () => ({ host: topHost, mode, why, active, verdict, engine: kind, stats: kind === 'dynamic' ? engine.stats() : null, look: lookInfo() });
 
   // ---- wiring ------------------------------------------------------------------------------------
 
@@ -375,8 +463,9 @@
     if (likely) {
       expected = true;
       judgeSoon();
-    } else if (!judgePending) {
-      judgeSoon(Math.max(1000, 10000 - (performance.now() - lastJudge)));
+    } else {
+      rootChanged = true;
+      if (!judgePending) judgeSoon(Math.max(1000, 10000 - (performance.now() - lastLook)));
     }
   });
   const watchTheme = () => {
@@ -400,12 +489,12 @@
     if (ev.target && ev.target.nodeName === 'LINK') liftVeil();
   }, true);
   document.addEventListener('DOMContentLoaded', () => {
-    judge(!verdict);
+    milestone();
     liftVeil();
   }, { once: true });
   const onLoad = () => {
     loaded = true;
-    judge(!verdict);
+    milestone();
     liftVeil();
     setTimeout(() => judge(!verdict), 2000); // apps that paint after load
   };
@@ -413,16 +502,58 @@
   else window.addEventListener('load', onLoad, { once: true });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => configure());
   // Pages change under us without announcing it: a popup's backdrop goes away, an app paints
-  // its real (dark or light) face after a splash. So keep looking, cheaply: while we are not
-  // styling the page a look costs next to nothing; while we are, judge() rations itself.
+  // its real face after a splash, a slideshow moves on. So keep looking - often while nothing
+  // of ours is on the page (it costs next to nothing then, and less often still while the
+  // answer stays the same), and only for a reason while something is (see judge).
+  scopes.onMutations(() => {
+    changed = true;
+  });
   setInterval(() => {
-    if (document.visibilityState === 'visible' && mode === 'auto' && !judgePending) judge();
+    if (document.visibilityState !== 'visible' || mode !== 'auto' || judgePending) return;
+    if (active || veil || performance.now() - lastLook >= calm - 500) judge();
   }, 3000);
+  // What the reader does is the best hint that the scenery is about to change.
+  let scrollTimer = 0;
+  addEventListener('scroll', () => {
+    if (mode !== 'auto' || scrollTimer) return;
+    scrollTimer = setTimeout(() => {
+      scrollTimer = 0;
+      calm = 3000;
+      judge();
+    }, 500);
+  }, { capture: true, passive: true });
+  addEventListener('pointerup', poke, { capture: true, passive: true });
+  addEventListener('keyup', poke, { capture: true, passive: true });
+  // Going somewhere else inside an app (same document, new address) is as good as a page load.
+  let lastPath = location.pathname;
+  const navigated = () => {
+    if (location.pathname !== lastPath) {
+      lastPath = location.pathname;
+      stirred = performance.now();
+      gap = MIN_GAP;
+      changed = true;
+    }
+    pokedAt = -1e9;
+    poke();
+  };
+  addEventListener('popstate', navigated);
+  addEventListener('hashchange', navigated);
+  try {
+    window.navigation?.addEventListener('currententrychange', navigated);
+  } catch {
+    /* no Navigation API here */
+  }
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg || !isTop) return false;
     if (msg.type === 'dimsum:state') sendResponse(currentState());
     else if (msg.type === 'dimsum:builds') sendResponse(engine.builds()); // per-stylesheet timings, for debugging
+    else if (msg.type === 'dimsum:look') {
+      // a fresh, complete look at the page as the site styled it, for debugging the detector
+      const began = performance.now();
+      scopes.withoutUs(() => detect.sample(true));
+      sendResponse(lookInfo({ took: Math.round((performance.now() - began) * 10) / 10 }));
+    }
     return false;
   });
 })();

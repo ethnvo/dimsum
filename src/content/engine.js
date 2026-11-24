@@ -11,13 +11,21 @@
 
   const INTERESTING = /color|background|border|outline|shadow|fill|stroke|column-rule|text-decoration|--/i;
   const PRINT_ONLY = /^\s*(only\s+)?print\s*$/i;
-  // Always-on rules. The second one is for svg icons that say nothing about color and so
-  // come out in svg's default black: they get the text color, unless the svg has explicitly
-  // painted parts of its own (then it is a picture, and its black marks are meant to be black).
-  const baseCss = (t) =>
-    `:root{color-scheme:dark !important;${D.color.formulas(t)}}` +
-    `:where(svg:not([fill]):not(:has([fill]:not([fill="none" i]):not([fill="currentColor" i]):not([fill="transparent" i]),[style*="fill"])))` +
-    `{fill:${D.color.format(D.color.transform('fg', [0, 0, 0, 1], t))}}`;
+  // Always-on rules.
+  //  - Text nobody gave a color would come out in the dark scheme's pure white; it gets the
+  //    theme's text color instead (zero specificity: anything the page says still wins).
+  //  - Svg icons that say nothing about color come out in svg's default black: they get the
+  //    text color too, unless the svg has explicitly painted parts of its own (then it is a
+  //    picture, and its black marks are meant to be black).
+  const baseCss = (t) => {
+    const ink = D.color.format(D.color.transform('fg', [0, 0, 0, 1], t));
+    return (
+      `:root{color-scheme:dark !important;${D.color.formulas(t)}}` +
+      `:where(html){color:${ink}}` +
+      `:where(svg:not([fill]):not(:has([fill]:not([fill="none" i]):not([fill="currentColor" i]):not([fill="transparent" i]),[style*="fill"])))` +
+      `{fill:${ink}}`
+    );
+  };
   const TWIN = '--dimsum-sh-';
 
   let active = false;

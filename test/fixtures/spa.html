@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>One page, two routes: a dark one and a light one</title>
+<style>
+  html, body { margin: 0; }
+  #app > div { min-height: 100vh; padding: 30px; box-sizing: border-box; }
+  .landing { background: #0b0d12; color: #e8eaf0; }
+  .docs { background: #ffffff; color: #1a1a1a; }
+  .cta { background: #fff; color: #000; border: 0; padding: 8px 14px; }
+  .card { background: #f3f3f3; padding: 20px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+  const routes = {
+    '/landing': '<div class="landing"><h1>Dark landing page</h1><button class="cta" id="cta">Read the docs</button></div>',
+    '/docs': '<div class="docs"><h1 id="doc-title">Light docs</h1><div class="card" id="card">A card.</div></div>',
+  };
+  const show = (route) => { document.getElementById('app').innerHTML = routes[route]; };
+  // ?how=push (default): a real history navigation; ?how=silent: content swapped with no navigation at all
+  const how = new URLSearchParams(location.search).get('how') || 'push';
+  window.go = (route) => {
+    if (how === 'push') history.pushState({}, '', `?how=${how}&at=${route.slice(1)}`);
+    // like a real router: the new screen shows up a moment after the navigation
+    setTimeout(() => show(route), 120);
+  };
+  show(new URLSearchParams(location.search).get('start') === 'docs' ? '/docs' : '/landing');
+</script>
+</body>
+</html>

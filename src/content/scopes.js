@@ -16,6 +16,7 @@
   let running = false;
   let rescanTimer = 0;
   let touched = false;
+  let withoutUsDepth = 0;
 
   // style/legacy/svg attrs for inline colors, src/srcset for images, the rest for stylesheets
   const WATCHED = ['style', 'bgcolor', 'text', 'link', 'vlink', 'alink', 'color', 'fill', 'stroke', 'src', 'srcset', 'disabled', 'media', 'href', 'rel'];
@@ -26,8 +27,12 @@
     ours.add(sheet);
     return sheet;
   }
+  // Switched on only while withoutUs is looking: no transition may start then (see there).
+  let quiet = null;
   function wanted(scope) {
-    const list = [];
+    quiet ||= createSheet('*,*::before,*::after{transition-duration:0s !important;transition-delay:0s !important}');
+    if (!withoutUsDepth) quiet.disabled = true;
+    const list = [quiet];
     for (const p of providers) {
       const sheets = p(scope);
       if (sheets) for (const s of sheets) if (s) list.push(s);
@@ -157,20 +162,34 @@
   }
 
   // Runs fn with every sheet of ours switched off, so it sees the page as the site styled it.
+  //
+  // Switching sheets off and on changes colors, and pages animate color changes. Left alone,
+  // fn would read the first frame of a fade (still our color), the page would be told about
+  // transitions it never asked for, and the way back would flicker. So for the duration no
+  // transition can start: durations are forced to zero, which leaves transitions that are
+  // already running untouched. Styles are brought up to date before and after, so the page's
+  // own pending changes still animate, and ours are fully undone before transitions come back.
+  const flush = () => void (document.documentElement && getComputedStyle(document.documentElement).opacity);
   function withoutUs(fn) {
+    if (withoutUsDepth) return fn();
     const on = [];
     for (const scope of all()) {
       for (const s of scope.adoptedStyleSheets) {
-        if (ours.has(s) && !s.disabled) {
-          s.disabled = true;
-          on.push(s);
-        }
+        if (ours.has(s) && !s.disabled && s !== quiet) on.push(s);
       }
     }
+    if (!on.length) return fn(); // nothing of ours is styling the page
+    withoutUsDepth++;
+    flush();
+    if (quiet) quiet.disabled = false;
+    for (const s of on) s.disabled = true;
     try {
       return fn();
     } finally {
       for (const s of on) s.disabled = false;
+      flush();
+      if (quiet) quiet.disabled = true;
+      withoutUsDepth--;
     }
   }
 

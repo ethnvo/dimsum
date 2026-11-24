@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>An app that paints itself after loading</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  .shell { position: absolute; inset: 0; background: #101216; color: #e6e6e6; padding: 30px; }
+  .cta { background: #fff; color: #000; border: 0; padding: 8px 14px; }
+</style>
+</head>
+<body>
+<script>
+  // nothing but the browser's white page at first; the (dark) app arrives late, without
+  // touching <html> or <body>
+  const late = Number(new URLSearchParams(location.search).get('late') || 1500);
+  addEventListener('load', () => setTimeout(() => {
+    document.body.insertAdjacentHTML('beforeend', '<div class="shell" id="shell"><h1>A dark app</h1><button class="cta">New</button></div>');
+  }, late));
+</script>
+</body>
+</html>

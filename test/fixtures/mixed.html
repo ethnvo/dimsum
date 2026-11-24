@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Dark parts and light parts on one page</title>
+<style>
+  html, body { margin: 0; }
+  section { box-sizing: border-box; padding: 30px; }
+  .dark { background: #0d1117; color: #e6edf3; }
+  .light { background: #ffffff; color: #111111; }
+  .cta { background: #fff; color: #000; border: 0; padding: 8px 14px; }
+  /* ?kind=hero: a dark first screen, light everywhere below (no page background at all) */
+  .k-hero .hero { height: 100vh; }
+  .k-hero .rest { height: 320vh; }
+  /* ?kind=footer: a light article with a dark footer as tall as the window */
+  .k-footer .article { height: 220vh; }
+  .k-footer .foot { height: 110vh; }
+  /* ?kind=band: a dark page with one light strip far down */
+  .k-band { background: #0d1117; }
+  .k-band .a { height: 250vh; }
+  .k-band .strip { height: 40vh; }
+  .k-band .b { height: 250vh; }
+  /* ?kind=strip: a dark page one screen tall with a light strip just below the fold */
+  .k-strip { background: #0d1117; }
+  .k-strip .a { height: 100vh; }
+  .k-strip .strip { height: 30vh; }
+  /* ?kind=hidden: a dark page full of light things nobody can see */
+  .k-hidden { background: #0d1117; }
+  .k-hidden .a { height: 320vh; position: relative; }
+  .menu { height: 0; overflow: hidden; }
+  .menu .panel { height: 150vh; background: #fff; }
+  .drawer { visibility: hidden; position: absolute; left: 0; top: 120vh; width: 100vw; height: 120vh; background: #fff; }
+  .ghost { opacity: 0; position: absolute; left: 0; top: 40vh; width: 100vw; height: 150vh; background: #fff; }
+  .above { position: absolute; left: 0; top: -180vh; width: 100vw; height: 150vh; background: #fff; }
+  .gone { display: none; height: 200vh; background: #fff; }
+  .aside { position: absolute; left: 120vw; top: 0; width: 100vw; height: 300vh; background: #fff; }
+</style>
+</head>
+<body>
+<script>
+  const kind = new URLSearchParams(location.search).get('kind') || 'hero';
+  document.body.className = `k-${kind}`;
+  const html = {
+    hero: `<section class="dark hero"><h1>A dark first screen</h1><button class="cta">Sign up</button></section>
+           <section class="rest" id="rest"><h2>Then the ordinary light page</h2><p id="words">Words in the default colors.</p></section>`,
+    footer: `<section class="light article" id="article"><h1>A light article</h1><p>Text.</p></section>
+             <section class="dark foot" id="foot"><p>A tall dark footer.</p></section>`,
+    band: `<section class="dark a"><h1>A dark page</h1><button class="cta">Sign up</button></section>
+           <section class="light strip" id="strip"><p>One light strip.</p></section>
+           <section class="dark b"><p>More dark page.</p></section>`,
+    strip: `<section class="dark a"><h1>A dark page</h1><button class="cta">Sign up</button></section>
+            <section class="light strip" id="strip"><p>A light strip below the fold.</p></section>`,
+    hidden: `<div class="menu"><div class="panel">a collapsed menu</div></div>
+             <section class="dark a"><h1>A dark page</h1><button class="cta">Sign up</button>
+               <div class="drawer">a hidden drawer</div><div class="ghost">a faded-out overlay</div>
+               <div class="above">parked above the page</div><div class="gone">not rendered</div>
+               <div class="aside">parked off to the side</div></section>`,
+  }[kind];
+  document.body.insertAdjacentHTML('beforeend', html);
+</script>
+</body>
+</html>

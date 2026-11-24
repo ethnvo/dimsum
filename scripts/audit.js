@@ -116,9 +116,15 @@ function measure() {
     }
     if (showing >= 2) bright.push({ el: name(el), bg: bg.slice(0, 3).map(Math.round).join(','), box: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] });
   }
+  // (no transitions while switching, or the "before" colors would be the first frame of a fade)
+  const still = new CSSStyleSheet();
+  still.replaceSync('*,*::before,*::after{transition-duration:0s !important;transition-delay:0s !important}');
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, still];
   for (const s of ours) s.disabled = true;
   const before = snap();
   for (const s of ours) s.disabled = false;
+  void getComputedStyle(document.documentElement).opacity;
+  document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== still);
 
   const broke = [];
   const faint = [];
