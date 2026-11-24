@@ -84,7 +84,14 @@
   //   glyph - line art or a logo in dark ink: flipped to light ink
   //   paper - anything else a dark page would swallow, in part (a diagram's black lettering)
   //           or nearly whole (a black product cut out of its photo): it gets a light backing
+  // Every verdict also says how light the picture is on the whole (`light`, 0..1): a bright
+  // one needs darkening wherever light text ends up on top of it, whatever its kind.
   function classify(s, hints) {
+    const v = judge(s, hints);
+    v.light = s ? +s.meanL.toFixed(2) : 0;
+    return v;
+  }
+  function judge(s, hints) {
     const none = { kind: 'none', amount: 0 };
     if (!s || s.ink < 3) return none;
     if (s.transparentFrac >= 0.15) {

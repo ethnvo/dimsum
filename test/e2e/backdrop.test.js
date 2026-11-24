@@ -68,6 +68,63 @@ test('on a site that is already dark, a light picture with dark text on it is no
   await page.close();
 });
 
+const openOvertext = async () => {
+  const page = await browser.ctx.newPage();
+  await page.goto(server.url('overtext', 'overtext.html'));
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  return page;
+};
+
+test('a bright photo that is not white at all is still darkened where our light text now sits on it', async () => {
+  const page = await openOvertext();
+  const b = brightness(await untilStyle(page, '#sky-img', 'filter', (f) => brightness(f) < 1, { message: 'the photo under the heading to be dimmed' }));
+  assert.ok(b <= 0.55, `photo under text: ${b}`);
+  const box = await page.locator('#sky-img').boundingBox();
+  const behind = lum(await pixel(page, box.x + box.width - 8, box.y + box.height - 8));
+  const text = luminance(await colorOf(page, '#sky-text', 'color'));
+  assert.ok((text + 0.05) / (behind + 0.05) >= 3.5, `text ${text.toFixed(2)} on ${behind.toFixed(2)}`);
+  assert.equal(await style(page, '#sky-alone', 'filter'), 'none', 'the same photo with nothing on it stays as it is');
+  await page.close();
+});
+
+test('the same for a photo used as a css background: washed dark under text, left alone without', async () => {
+  const page = await openOvertext();
+  await untilStyle(page, '#sky-banner', 'background-image', (v) => /gradient/.test(v) && /photo-sky/.test(v), { message: 'the banner photo to get a dark wash' });
+  const box = await page.locator('#sky-banner').boundingBox();
+  const behind = lum(await pixel(page, box.x + box.width - 6, box.y + box.height - 6));
+  const text = luminance(await colorOf(page, '#sky-banner-text', 'color'));
+  assert.ok((text + 0.05) / (behind + 0.05) >= 3.5, `text ${text.toFixed(2)} on ${behind.toFixed(2)}`);
+  assert.doesNotMatch(await style(page, '#sky-plain', 'background-image'), /gradient/, 'a photo with nothing written on it stays as it is');
+  await page.close();
+});
+
+test('...and for one set in a style attribute, or named by a variable: dark enough behind the words to read them', async () => {
+  const page = await openOvertext();
+  for (const id of ['inline-banner', 'var-banner']) {
+    await waitFor(async () => {
+      const box = await page.locator(`#${id}`).boundingBox();
+      const behind = lum(await pixel(page, box.x + box.width - 6, box.y + box.height - 6));
+      const text = luminance(await colorOf(page, `#${id}-text`, 'color'));
+      return (text + 0.05) / (behind + 0.05) >= 3.5;
+    }, { timeout: 8000, message: `#${id}: the photo behind the words to go dark` });
+    assert.match(await style(page, `#${id}`, 'background-image'), /photo-sky/, 'the photo is still there');
+  }
+  // light words on a dark photo: left exactly as they are
+  assert.equal(await style(page, '#var-plain', 'box-shadow'), 'none');
+  await page.close();
+});
+
+test('a dark logo shipped as a tall strip of animation frames is flipped to light like any other dark icon', async () => {
+  const page = await openOvertext();
+  for (const id of ['#strip', '#strip-xo']) {
+    await untilStyle(page, id, 'background-image', (v) => /^url\("data:image\/png/.test(v), { timeout: 8000, message: `${id}: a light copy of the strip` });
+    const box = await page.locator(id).boundingBox();
+    const mark = await pixel(page, box.x + 30, box.y + 30);
+    assert.ok(mark[0] > 180, `${id}: the mark is light now, ${mark}`);
+  }
+  await page.close();
+});
+
 test('a light texture behind text is darkened but still there', async () => {
   const page = await open();
   for (const sel of ['#texture', '#xo-texture', '#inline-texture']) {

@@ -251,6 +251,9 @@
   // that has none at all and says itself what to use instead.
   function imageVar(kind, k, ctx, depth = 0) {
     const name = varName(k);
+    // (whether or not it can be read from here: the caller may want to know that whatever this
+    // rule selects has a picture behind it that no stylesheet names)
+    if (name && ctx.onImageVar) ctx.onImageVar(name);
     if (!name || !hasCopy(name, ctx) || hasRelativeUrl(k.s)) return null;
     const shape = shapeFor(k, ctx);
     const comma = k.s.indexOf(',');

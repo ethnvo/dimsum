@@ -78,7 +78,7 @@ async function flipImage(url, surface, text) {
   if (!resp.ok) throw new Error(`image ${resp.status}`);
   const bmp = await createImageBitmap(await readCapped(resp, 2 * 1024 * 1024));
   try {
-    if (Math.max(bmp.width, bmp.height) > 512) throw new Error('too large for an icon');
+    if (bmp.width * bmp.height > 1200000) throw new Error('too large for an icon');
     if (imagestats.classify(thumbnailStats(bmp)).kind !== 'glyph') throw new Error('not a glyph');
     const canvas = new OffscreenCanvas(bmp.width, bmp.height);
     const pen = canvas.getContext('2d');

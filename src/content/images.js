@@ -10,7 +10,7 @@
   const D = (globalThis.Dimsum ||= {});
   const { scopes, imagestats, detect } = D;
 
-  const NONE = { kind: 'none', amount: 0 };
+  const NONE = { kind: 'none', amount: 0, light: 0 };
   const PAPER = 'rgb(199, 199, 199)'; // light enough for black lettering, not so light that it glares
   // an svg (or a bitmap rendered from one, as Wikipedia serves them) is a drawing, whatever it looks like
   const hintsFor = (url) => ({ drawing: /\.svg(?![a-z0-9])/i.test(url) });
@@ -88,7 +88,15 @@
   }
 
   function apply(img, sel, verdict) {
-    if (!active || verdict.kind === 'none') return;
+    if (!active) return;
+    if (verdict.kind === 'none') {
+      // An ordinary picture is left alone - unless it is bright and text we turned light now
+      // sits on it: then it has to go dark enough to read that text.
+      if (!(verdict.light >= 0.5) || !D.engine.isActive()) return;
+      const over = textOver(img);
+      if (over === null || over < 0.6 || over > textLightness + 0.03) return;
+      return put(sel, `${sel}{filter:brightness(${+Math.max(0.3, Math.min(0.7, 0.34 / verdict.light)).toFixed(2)}) !important}`);
+    }
     const size = Math.max(img.width, img.height);
     if (verdict.kind === 'glare' && size < 24) return;
     // Flip a dark glyph only if what is behind it is dark; on a white card it is fine as it is.
@@ -109,7 +117,10 @@
       }
       underText = over !== null && D.engine.isActive() && over <= textLightness + 0.03;
     }
-    const rule = ruleFor(sel, verdict, underText);
+    put(sel, ruleFor(sel, verdict, underText));
+  }
+
+  function put(sel, rule) {
     if (applied.get(sel) === rule) return;
     if (applied.size >= MAX_RULES) forget();
     if (applied.has(sel)) {
@@ -328,5 +339,5 @@
     else if (on && changed) reset();
   }
 
-  D.images = { configure, reset, judgeUrl, isActive: () => active };
+  D.images = { configure, reset, judgeUrl, hasText, isActive: () => active };
 })();

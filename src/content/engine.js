@@ -583,6 +583,11 @@
     const media = src.media.mediaText;
     if (PRINT_ONLY.test(media)) return;
     const ctx = { theme, baseURL: src.href || document.baseURI, varType, varShape, onLoose, want, wanted, isolate, unknown: new Set(), waiting: new Set(), tally: { miss: 0, lossy: 0 }, selector: null, noCopies, families, onFamily, copies: !copiesOff, bag: { defs: new Set() },
+      // a picture whose address sits in a variable is painted behind whatever this rule
+      // selects: what it is will only be known once it is on the page (see bgimages.watch)
+      onImageVar() {
+        if (typeof ctx.selector === 'string') D.bgimages.watch(ctx.selector);
+      },
       // a background image was still being looked at: redo this sheet once the answer is in
       onLate: () => {
         redo(e, 'image judged');
@@ -789,6 +794,7 @@
     textSheets.clear();
     ruleCache = new Map();
     dirty.clear();
+    D.bgimages.clear();
     scopes.applyAll();
   }
 

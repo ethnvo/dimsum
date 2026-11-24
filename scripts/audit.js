@@ -5,6 +5,8 @@
 //   - what is actually on the screen: every screen is screenshotted, the share of bright
 //     pixels is measured, and the brightest patches are traced back to the elements there
 //     (this also sees what the DOM checks cannot: pictures, frames, canvases, ::before boxes)
+//   - "lost": text that stood out from what the screenshot shows behind it before, and does
+//     not any more (text over photos and gradients, which the DOM checks cannot judge)
 // Every text element is measured twice on the same page: with our stylesheets on, and with
 // them switched off (ours are the adopted sheets with media "screen").
 //
@@ -140,7 +142,33 @@ function measure() {
     if (b && b.ratio >= 4.5 && a.ratio < 3) broke.push(row);
     else if (a.ratio < 1.8 && (!b || b.ratio >= 1.8)) faint.push(row);
   });
-  return { texts: texts.length, ours: ours.length, broke, faint, bright };
+  // for the check against what is really on the screen (see seenContrast)
+  const marks = texts.slice(0, 260).map((t, i) => {
+    const fgAfter = parse(getComputedStyle(t.el).color);
+    return { el: name(t.el), text: t.text, box: t.box, after: fgAfter && fgAfter[3] >= 0.4 ? fgAfter.slice(0, 3).map(Math.round) : null, before: before[i] ? before[i].fg : null, size: parseFloat(getComputedStyle(t.el).fontSize) };
+  });
+  return { texts: texts.length, ours: ours.length, broke, faint, bright, marks };
+}
+
+// Runs in the page: switch our sheets off (true) or back on (false) without any fading in between.
+function oursOff(off) {
+  if (off) {
+    const still = new CSSStyleSheet();
+    still.replaceSync('*,*::before,*::after{transition-duration:0s !important;transition-delay:0s !important;animation-play-state:paused !important}');
+    window.__still = still;
+    window.__ours = [];
+    const collect = (scope) => {
+      for (const s of scope.adoptedStyleSheets) if (s.media.mediaText === 'screen' && !s.disabled) window.__ours.push(s);
+      for (const el of scope.querySelectorAll('*')) if (el.shadowRoot) collect(el.shadowRoot);
+    };
+    collect(document);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, still];
+    for (const s of window.__ours) s.disabled = true;
+  } else {
+    for (const s of window.__ours || []) s.disabled = false;
+    void getComputedStyle(document.documentElement).opacity;
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== window.__still);
+  }
 }
 
 // Bright patches of a screenshot: the screen is cut into cells, a cell is "bright" when most
@@ -168,6 +196,39 @@ function brightCells(png) {
   }
   return { cells, share: brightPixels / pixels };
 }
+// What a text of color `fg` looks like against what the screenshot shows in its box: the
+// contrast with the commonest shade there other than the text's own (the background, under
+// whatever it is made of: a color, a gradient, a photo, a canvas).
+const lin8 = (v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+const lumOf = ([r, g, b]) => 0.2126 * lin8(r) + 0.7152 * lin8(g) + 0.0722 * lin8(b);
+function seenContrast(png, box, fg) {
+  const [x0, y0, w, h] = box;
+  const x1 = Math.min(png.w, x0 + Math.min(w, 400));
+  const y1 = Math.min(png.h, y0 + Math.min(h, 60));
+  if (x0 < 0 || y0 < 0 || x1 - x0 < 6 || y1 - y0 < 6) return null;
+  const hist = new Array(32).fill(0);
+  const sums = new Array(32).fill(0);
+  let n = 0;
+  for (let y = y0; y < y1; y += 2) {
+    for (let x = x0; x < x1; x += 2) {
+      const p = png.at(x, y);
+      // leave out pixels close to the text's own color: what is left is the background
+      if (Math.abs(p[0] - fg[0]) + Math.abs(p[1] - fg[1]) + Math.abs(p[2] - fg[2]) < 60) continue;
+      const l = lumOf(p);
+      const bin = Math.min(31, Math.floor(Math.sqrt(l) * 32));
+      hist[bin]++;
+      sums[bin] += l;
+      n++;
+    }
+  }
+  if (n < 12) return null; // nothing but text-colored pixels: the text IS the color of its background
+  let best = 0;
+  for (let i = 1; i < 32; i++) if (hist[i] > hist[best]) best = i;
+  const bg = sums[best] / hist[best];
+  const t = lumOf(fg);
+  return { ratio: (Math.max(t, bg) + 0.05) / (Math.min(t, bg) + 0.05), bg };
+}
+
 // Runs in the page: what is at each of those points?
 function whatIsAt(points) {
   const name = (el) => {
@@ -230,19 +291,35 @@ try {
       const parts = [];
       const glare = [];
       const patches = new Map();
+      const unreadable = [];
       for (const screen of [0, 1.6, 3.5]) {
         const scrolled = await page.evaluate((k) => { window.scrollTo(0, innerHeight * k); return scrollY; }, screen);
         if (screen && scrolled < 200) break;
         if (screen) await page.waitForTimeout(900);
         parts.push(await page.evaluate(measure));
         // what is actually on the screen
-        const shot = brightCells(decodePng(await page.screenshot({ type: 'png' })));
+        const png = decodePng(await page.screenshot({ type: 'png' }));
+        // ...and what was there before we touched it: text that could be read then and cannot now
+        const part = parts[parts.length - 1];
+        if (row.state && row.state.active && part.marks.length) {
+          await page.evaluate(oursOff, true);
+          const orig = decodePng(await page.screenshot({ type: 'png' }));
+          await page.evaluate(oursOff, false);
+          for (const m of part.marks) {
+            if (!m.after || !m.before || m.size < 11) continue;
+            const now = seenContrast(png, m.box, m.after);
+            const was = seenContrast(orig, m.box, m.before);
+            if (now && was && was.ratio >= 3.5 && now.ratio < 1.9) unreadable.push({ el: m.el, text: m.text, was: was.ratio.toFixed(1), now: now.ratio.toFixed(1), fg: m.after.join(','), on: Math.round(Math.sqrt(now.bg) * 255) });
+          }
+        }
+        const shot = brightCells(png);
         glare.push(shot.share);
         if (shot.cells.length) for (const [what, n] of await page.evaluate(whatIsAt, shot.cells)) patches.set(what, (patches.get(what) || 0) + n);
       }
       row.glare = glare.length ? glare.reduce((a, b) => a + b, 0) / glare.length : 0;
       row.worst = glare.length ? Math.max(...glare) : 0;
       row.patches = [...patches].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([what, n]) => ({ what, cells: n }));
+      row.unreadable = unreadable;
       row.texts = parts.reduce((n, p) => n + p.texts, 0);
       row.ours = parts[0].ours;
       for (const key of ['broke', 'faint', 'bright']) {
@@ -254,8 +331,9 @@ try {
     }
     report.push(row);
     const host = new URL(url).host.replace(/^www\./, '');
-    console.log(`${host.padEnd(30)} ${row.state ? (row.state.active ? `converted ${String(row.state.ms).padStart(4)}ms` : `left alone (${row.state.verdict})`) : 'no state'.padEnd(16)}  texts=${String(row.texts ?? '-').padStart(3)} broke=${row.broke?.length ?? '-'} faint=${row.faint?.length ?? '-'} bright=${row.bright?.length ?? '-'}  screen ${row.glare === undefined ? '-' : `${String(Math.round(row.glare * 100)).padStart(2)}% bright (worst ${Math.round(row.worst * 100)}%)`}${row.error ? `  ERROR ${row.error}` : ''}`);
+    console.log(`${host.padEnd(30)} ${row.state ? (row.state.active ? `converted ${String(row.state.ms).padStart(4)}ms` : `left alone (${row.state.verdict})`) : 'no state'.padEnd(16)}  texts=${String(row.texts ?? '-').padStart(3)} broke=${row.broke?.length ?? '-'} faint=${row.faint?.length ?? '-'} lost=${row.unreadable?.length ?? '-'} bright=${row.bright?.length ?? '-'}  screen ${row.glare === undefined ? '-' : `${String(Math.round(row.glare * 100)).padStart(2)}% bright (worst ${Math.round(row.worst * 100)}%)`}${row.error ? `  ERROR ${row.error}` : ''}`);
     if (row.worst > 0.08) for (const p of row.patches || []) console.log(`      glare  ${String(p.cells).padStart(3)} cells  ${p.what.slice(0, 80)}`);
+    for (const u of (row.unreadable || []).slice(0, 5)) console.log(`      lost   ${u.el.slice(0, 44).padEnd(44)} "${u.text}"  contrast ${u.was} -> ${u.now}  (text ${u.fg} on about ${u.on})`);
     for (const b of (row.broke || []).slice(0, 4)) console.log(`      broke  ${b.el.slice(0, 44).padEnd(44)} "${b.text}"  ${b.before}  ->  ${b.after}`);
     for (const b of (row.faint || []).slice(0, 3)) console.log(`      faint  ${b.el.slice(0, 44).padEnd(44)} "${b.text}"  ${b.before}  ->  ${b.after}`);
     for (const b of (row.bright || []).slice(0, 3)) console.log(`      bright ${b.el.slice(0, 44).padEnd(44)} ${b.bg}  box ${b.box}`);

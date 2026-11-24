@@ -9,7 +9,7 @@
   const D = (globalThis.Dimsum ||= {});
   const { color, imagestats } = D;
 
-  const MAX_SIDE = 512; // bitmaps larger than this are not icons
+  const MAX_PIXELS = 1200000; // bitmaps larger than this are not icons (a strip of animation frames can be tall)
   const MAX_SVG = 120000;
   const MAX_ENTRIES = 600;
   const PSEUDO = /::?(?:before|after|marker|placeholder|selection|first-letter|first-line|backdrop|file-selector-button)\b/gi;
@@ -30,10 +30,30 @@
     }
   }
 
-  function wash(url, amount) {
+  function washOf(url, alpha) {
     const [r, g, b] = color.transform('bg', [255, 255, 255, 1], theme).map(Math.round);
-    const c = `rgba(${r}, ${g}, ${b}, ${+Math.min(0.9, 0.32 + 0.58 * amount).toFixed(2)})`;
+    const c = `rgba(${r}, ${g}, ${b}, ${+alpha.toFixed(2)})`;
     return `linear-gradient(${c}, ${c}), url("${url.replace(/["\\]/g, '\\$&')}")`;
+  }
+  const wash = (url, amount) => washOf(url, Math.min(0.9, 0.32 + 0.58 * amount));
+  // how strong a wash a picture of this lightness needs for light text to be read on it
+  const washFor = (light) => Math.max(0.3, Math.min(0.75, 1 - 0.36 / light));
+
+  // Does anything this rule paints the picture behind have words in it? (The words will have
+  // been turned light: a bright picture behind them has to go dark.)
+  function holdsText(selector, el) {
+    if (el) return D.images.hasText(el);
+    if (selector == null) return false;
+    try {
+      let seen = 0;
+      for (const el of document.querySelectorAll(selector.replace(PSEUDO, ''))) {
+        if (D.images.hasText(el)) return true;
+        if (++seen >= 4) break;
+      }
+    } catch {
+      /* not a selector we can ask about */
+    }
+    return false;
   }
 
   function svgSourceOf(url) {
@@ -52,7 +72,7 @@
     await im.decode();
     const w = im.naturalWidth;
     const h = im.naturalHeight;
-    if (!w || !h || Math.max(w, h) > MAX_SIDE) return null;
+    if (!w || !h || w * h > MAX_PIXELS) return null;
     const canvas = new OffscreenCanvas(w, h);
     const pen = canvas.getContext('2d');
     pen.drawImage(im, 0, 0);
@@ -130,7 +150,7 @@
   //   null        - nothing, leave it
   //   undefined   - not known yet; `onLate` is called when asking again will give an answer
   // `selector` is the rule's selector (null when an element is known to use the image).
-  function fixFor(url, selector, onLate) {
+  function fixFor(url, selector, onLate, el) {
     if (!theme) return null;
     let e = entries.get(url);
     if (!e) {
@@ -140,6 +160,8 @@
     if (e.state === 'ready') {
       const v = e.verdict;
       if (v.kind === 'glare') return wash(url, v.amount);
+      // an ordinary photo, but a bright one, with words on it
+      if (v.kind === 'none') return v.light >= 0.5 && D.engine.isActive() && holdsText(selector, el) ? washOf(url, washFor(v.light)) : null;
       if (v.kind !== 'glyph') return null;
       if (e.flipKey === theme.key) return e.flip;
       if (onLate) e.late.add(onLate);
@@ -165,9 +187,102 @@
     return undefined;
   }
 
+  // ---- pictures whose address sits in a variable ------------------------------------------------
+  // background-image: var(--hero), with --hero set on the element by the site's content system.
+  // Nothing in the stylesheet says which picture that is; it has to be looked up on the
+  // elements themselves, once they are there. A bright one with words on it gets a dark wash
+  // laid over it from the inside (an inset shadow sits above the background and below the
+  // content, and does not care which picture the variable names at which window width).
+  const { scopes } = D;
+  const watched = new Map(); // selector -> 'new' (no element with a picture seen yet) | 'asked'
+  let washes = null;
+  let surveys = 0;
+  let surveyTimer = 0;
+  scopes.addProvider((scope) => (washes && scope === document ? [washes] : null));
+
+  function watch(selector) {
+    if (watched.has(selector) || watched.size >= 300 || PSEUDO.test(selector)) return void (PSEUDO.lastIndex = 0);
+    watched.set(selector, 'new');
+    surveys = 0;
+    armSurvey();
+  }
+  function armSurvey() {
+    if (surveyTimer || surveys >= 5) return;
+    surveyTimer = setTimeout(() => {
+      surveyTimer = 0;
+      surveys++;
+      survey();
+      if ([...watched.values()].includes('new')) armSurvey();
+    }, 400 * 2 ** surveys);
+  }
+  // for use inside a double-quoted CSS string: quotes, backslashes and every control character
+  const quote = (text) => text.replace(/["\\]/g, '\\$&').replace(/[\x00-\x1f\x7f]/g, (ch) => `\\${ch.charCodeAt(0).toString(16)} `);
+  const judged = new Set(); // selectors (narrowed to one element's style text where that names the picture) already dealt with
+
+  function survey() {
+    if (!theme || !D.engine.isActive()) return;
+    for (const [selector, state] of watched) {
+      if (state !== 'new') continue;
+      let els;
+      try {
+        els = document.querySelectorAll(selector);
+      } catch {
+        watched.set(selector, 'asked');
+        continue;
+      }
+      let seen = 0;
+      for (const el of els) {
+        if (++seen > 8) break;
+        const r = el.getBoundingClientRect();
+        if (r.width < 200 || r.height < 60) continue;
+        const m = /^url\("([^"]+)"\)$/.exec(getComputedStyle(el).backgroundImage);
+        if (!m || !D.images.hasText(el)) continue;
+        watched.set(selector, 'asked');
+        // The same class often frames a different picture on every element, each named in
+        // that element's own style attribute: then the answer is for that element only.
+        const own = el.getAttribute('style');
+        const target = own && own.includes('url(') && own.length < 2000 ? `${selector}[style="${quote(own)}"]` : selector;
+        if (judged.has(target)) continue;
+        judged.add(target);
+        const forTheme = theme;
+        D.images.judgeUrl(m[1]).then((v) => {
+          if (theme !== forTheme || !D.engine.isActive()) return;
+          const bright = v.kind === 'glare' || (v.kind === 'none' && v.light >= 0.5);
+          if (!bright) return;
+          const [cr, cg, cb] = color.transform('bg', [255, 255, 255, 1], theme).map(Math.round);
+          const rule = `${target}{box-shadow:inset 0 0 0 200vmax rgba(${cr}, ${cg}, ${cb}, ${+washFor(v.light || 0.9).toFixed(2)}) !important}`;
+          washes ||= scopes.createSheet();
+          try {
+            washes.insertRule(rule, washes.cssRules.length);
+            scopes.apply(document);
+          } catch {
+            /* a selector that only works where it was written (nesting): let it be */
+          }
+        });
+      }
+    }
+  }
+  function clear() {
+    clearTimeout(surveyTimer);
+    surveyTimer = 0;
+    watched.clear();
+    judged.clear();
+    if (washes) washes.replaceSync('');
+  }
+
   D.bgimages = {
     fixFor,
+    watch,
+    clear,
     setTheme(next) {
+      if (theme && next && theme.key !== next.key) {
+        // a new background color: the washes have to be mixed again
+        for (const [selector, state] of watched) if (state !== 'new') watched.set(selector, 'new');
+        judged.clear();
+        if (washes) washes.replaceSync('');
+        surveys = 0;
+        armSurvey();
+      }
       theme = next;
     },
   };

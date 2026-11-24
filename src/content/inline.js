@@ -63,18 +63,19 @@
 
   // An inline background image: ask what it should become; if that is not known yet, come
   // back to this attribute text when it is.
-  function backgroundFix(value, text, key, inSvg) {
+  function backgroundFix(value, text, key, inSvg, el) {
     const url = value.includes('url(') && cssvalue.soleUrl(value, document.baseURI);
     if (!url) return null;
     const fix = D.bgimages.fixFor(url, null, () => {
       if (!active) return;
       seen.delete(key);
-      styleAttr(text, key, inSvg);
-    });
+      styleAttr(text, key, inSvg, el);
+    }, el);
     return fix || null;
   }
 
-  function styleAttr(text, key, inSvg) {
+  // `el`: an element carrying this style text (there may be more with the very same text)
+  function styleAttr(text, key, inSvg, el) {
     if (!QUICK.test(text)) return;
     const clipsText = /background-clip\s*:\s*text/i.test(text);
     for (const d of cssvalue.parseDeclarations(text)) {
@@ -88,7 +89,7 @@
       } else if (d.prop in PROPS) {
         let next = cssvalue.rewrite(d.prop, d.value, ctx(clipsText && d.prop === 'background-image' ? 'fg' : undefined));
         if (next === false) next = null; // nothing we may say about it: the inline style stands as it is
-        if (next === null && d.prop === 'background-image') next = backgroundFix(d.value, text, key, inSvg);
+        if (next === null && d.prop === 'background-image') next = backgroundFix(d.value, text, key, inSvg, el);
         if (next !== null) out = `${d.prop}:${next} !important`;
       } else if (cssvalue.isShorthand(d.prop)) {
         // an inline style already outranks every stylesheet rule: only speak up if something changed
@@ -153,7 +154,7 @@
     if (seen.has(key)) return;
     if (seen.size > 40000) seen.clear();
     seen.add(key);
-    if (name === 'style') styleAttr(value, key, inSvg);
+    if (name === 'style') styleAttr(value, key, inSvg, el);
     else if (name === 'fill' || name === 'stroke') {
       if (inSvg) svgAttr(name, value);
     } else legacyAttr(el, name, value);

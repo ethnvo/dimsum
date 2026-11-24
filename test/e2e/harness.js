@@ -76,6 +76,8 @@ export const IMAGES = {
     const v = 12 + Math.round(120 * (1 - d) ** 1.5) + (noise(x, y) >> 2);
     return [v, v, v + 4, 255];
   }),
+  // a logo animation as sites ship them: fifteen frames of a black mark stacked in one tall strip
+  'sprite-strip.png': () => png(60, 900, (x, y) => (inBox(x, y % 60, 12, 18, 48, 42) ? [8, 8, 8, 255] : [0, 0, 0, 0])),
   // a light paper texture, used as a tiled page background
   'paper.png': () => png(32, 32, (x, y) => { const v = 238 + (noise(x, y) >> 2); return [v, v, v - 4]; }),
 };
