@@ -121,3 +121,8 @@ test('recolorSvg: does not mistake other attributes for paint', () => {
   const out = imagestats.recolorSvg(`<svg xmlns="http://www.w3.org/2000/svg" fill="#000" data-fill="#000" viewBox="0 0 1 1"><path fill-rule="evenodd" d="M0 0"/></svg>`, theme);
   assert.ok(out.includes('data-fill="#000"') && out.includes('fill-rule="evenodd"'), out);
 });
+
+test('recolorSvg: an svg that uses a mask or clip path is not rewritten (their black and white are not paint)', () => {
+  assert.equal(imagestats.recolorSvg(`<svg xmlns="http://www.w3.org/2000/svg"><mask id="m"><rect fill="#fff"/><circle fill="#000"/></mask><rect fill="#000" mask="url(#m)"/></svg>`, theme), null);
+  assert.equal(imagestats.recolorSvg(`<svg xmlns="http://www.w3.org/2000/svg"><clipPath id="c"><rect fill="#000"/></clipPath><rect fill="#000" clip-path="url(#c)"/></svg>`, theme), null);
+});

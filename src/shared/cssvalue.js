@@ -535,7 +535,7 @@
   // [start, end) of `text` - anchored on the surrounding semicolons so "color:" can never
   // match inside "background-color:".
   function attrSelector(attr, text, start, end) {
-    const esc = (s) => s.replace(/["\\]/g, '\\$&').replace(/\n/g, '\\a ').replace(/\r/g, '\\d ').replace(/\f/g, '\\c ');
+    const esc = (s) => s.replace(/["\\]/g, '\\$&').replace(/[\x00-\x1f\x7f]/g, (ch) => `\\${ch.charCodeAt(0).toString(16)} `);
     const key = text.slice(start, end);
     const first = start === 0;
     const last = end >= text.length;

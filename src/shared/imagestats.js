@@ -94,6 +94,9 @@
   // Same thing for svg source: rewrites its paint colors as text, so the result stays a crisp
   // vector. Returns the new source, or null when there was nothing to change.
   function recolorSvg(text, theme) {
+    // Inside <mask> and <clipPath>, black and white are transparency, not paint. Telling those
+    // apart needs a real parser; the caller falls back to repainting the rendered pixels.
+    if (/<(mask|clipPath)\b/i.test(text)) return null;
     const convert = (value) => {
       const rgba = color.parse(value);
       if (!rgba) return value; // none, currentColor, url(#gradient)...

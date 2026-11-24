@@ -44,6 +44,8 @@
   let lastReport = '';
   let lastJudge = -1e9;
   let judgeGap = 1200; // ms between unforced looks while our sheets are on
+  let judgePending = false;
+  let expected = false; // the site just visibly switched themes: a changed verdict is no surprise
 
   // ---- veil: an instant dark backdrop while the real work catches up ---------------------
 
@@ -190,6 +192,7 @@
   // rest is rate limited, and backs off while the answer keeps coming out the same.
   function judge(force) {
     clearTimeout(judgeTimer);
+    judgePending = false;
     if (isPdf || mode !== 'auto' || !document.body || flips > 6) return;
     if (cssPending()) return;
     const ours = active || veil;
@@ -197,12 +200,29 @@
     if (ours && !force && now - lastJudge < judgeGap) return judgeSoon(judgeGap - (now - lastJudge) + 20);
     lastJudge = now;
     const seen = ours ? scopes.withoutUs(detect.sample) : detect.sample();
+    if (seen === 'bare') {
+      // A frame with no background of its own shows its host page: do what the host is doing.
+      // (Forcing dark colors on it while the host is not ours would make Chrome back the frame
+      // with an opaque box.)
+      D.bridge.top().then((top) => {
+        if (mode === 'auto') conclude(top && top.active ? 'light' : 'dark', force, true);
+      });
+      return;
+    }
+    conclude(seen, force, false);
+  }
+
+  // `borrowed`: the answer came from the host page, it says nothing lasting about this site.
+  function conclude(seen, force, borrowed) {
     if (verdict && verdict !== seen) {
-      flips++;
+      // A change right after the site visibly switched themes is the site's doing, as often as
+      // the user likes. Changes out of nowhere are the detector wavering, and those are capped.
+      if (!expected) flips++;
       judgeGap = 1200;
     } else if (!force) {
       judgeGap = Math.min(judgeGap * 2, 30000);
     }
+    expected = false;
     verdict = seen;
     if (seen === 'light') activate();
     else {
@@ -210,12 +230,13 @@
       hideVeil();
     }
     syncImages(false);
-    remember();
+    if (!borrowed) remember();
     report();
   }
 
   function judgeSoon(delay = 350) {
     clearTimeout(judgeTimer);
+    judgePending = true;
     judgeTimer = setTimeout(judge, delay);
   }
 
@@ -255,6 +276,14 @@
       deactivate();
       hideVeil();
       verdict = null;
+      if (why !== 'system') {
+        // switched off for good: the next visit must not start with a dark backdrop
+        try {
+          localStorage.removeItem(HINT_KEY);
+        } catch {
+          /* storage blocked here */
+        }
+      }
     } else if (mode === 'on') {
       activate();
     } else if (active) {
@@ -336,8 +365,12 @@
         likely ||= THEMEISH.test(name) || THEMEISH.test(was) || THEMEISH.test(now);
       }
     }
-    if (likely) judgeSoon();
-    else if (performance.now() - lastJudge > 10000) judgeSoon(1000);
+    if (likely) {
+      expected = true;
+      judgeSoon();
+    } else if (!judgePending) {
+      judgeSoon(Math.max(1000, 10000 - (performance.now() - lastJudge)));
+    }
   });
   const watchTheme = () => {
     themeWatch.observe(document.documentElement, { attributes: true, attributeOldValue: true });

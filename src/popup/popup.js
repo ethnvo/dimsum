@@ -84,14 +84,23 @@
     $('preview-link').style.color = paint('fg', '#0645ad');
   }
 
+  // Sliders fire many times a second while dragged. Writes are spaced out so open pages are
+  // not made to redo their work on every pixel, but the first one goes out at once and the
+  // last one is never dropped - the popup may close the moment the mouse is released.
   let saveTimer = 0;
-  function saveSettings(patch, soon = false) {
+  let lastWrite = 0;
+  function writeSettings() {
+    clearTimeout(saveTimer);
+    saveTimer = 0;
+    lastWrite = Date.now();
+    return chrome.storage.local.set({ [S.SETTINGS_KEY]: settings });
+  }
+  function saveSettings(patch, sliding = false) {
     settings = { ...settings, ...patch };
     render();
-    clearTimeout(saveTimer);
-    const write = () => chrome.storage.local.set({ [S.SETTINGS_KEY]: settings });
-    if (soon) saveTimer = setTimeout(write, 90); // sliders: don't make the page redo its work on every pixel
-    else write();
+    const wait = 100 - (Date.now() - lastWrite);
+    if (!sliding || wait <= 0) writeSettings();
+    else if (!saveTimer) saveTimer = setTimeout(writeSettings, wait);
   }
   function saveSite(patch) {
     if (!reachable) return;
@@ -106,6 +115,7 @@
   }
   for (const id of ['surface', 'text', 'imageStrength']) {
     $(id).addEventListener('input', (e) => saveSettings({ [id]: Number(e.target.value) }, true));
+    $(id).addEventListener('change', (e) => saveSettings({ [id]: Number(e.target.value) }));
   }
   $('images').addEventListener('change', (e) => saveSettings({ images: e.target.checked }));
   $('followSystem').addEventListener('change', (e) => saveSettings({ followSystem: e.target.checked }));
@@ -114,7 +124,8 @@
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
-    if (changes[S.SETTINGS_KEY]) settings = S.merge(changes[S.SETTINGS_KEY].newValue);
+    // while a newer value of ours is waiting to be written, an echo of an older one must not replace it
+    if (changes[S.SETTINGS_KEY] && !saveTimer) settings = S.merge(changes[S.SETTINGS_KEY].newValue);
     if (changes[SITE_KEY]) site = changes[SITE_KEY].newValue || {};
     render();
   });

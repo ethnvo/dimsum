@@ -12,20 +12,25 @@
   const ATTRS = ['style', 'bgcolor', 'text', 'link', 'vlink', 'alink', 'color', 'fill', 'stroke'];
   const SELECTOR = ATTRS.map((a) => `[${a}]`).join(',');
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  const MAX_RULES = 4000;
+  const SVG_PAINT = new Set(['fill', 'stroke', 'stop-color', 'flood-color', 'color']);
+  const MAX_RULES = 12000;
+  const MAX_LIGHT = 16;
 
   let active = false;
   let theme = null;
   let sheet = null;
-  const seen = new Set(); // "attr=value" strings already handled
+  let resetQueued = false;
+  const seen = new Set(); // attribute texts already handled
   const rules = new Set(); // rule texts already in the sheet
 
   const ctx = (kind) => ({ theme, baseURL: document.baseURI, varType: D.engine.varType, noCopies: D.engine.noCopies, families: D.engine.families, onFamily: D.engine.onFamily, copies: D.engine.copiesOn(), unknown: null, tally: null, kind, touched: { n: 0 } });
-  const quote = (s) => s.replace(/["\\]/g, '\\$&').replace(/\n/g, '\\a ');
+  // for use inside a double-quoted CSS string: quotes, backslashes and every control character
+  const quote = (s) => s.replace(/["\\]/g, '\\$&').replace(/[\x00-\x1f\x7f]/g, (ch) => `\\${ch.charCodeAt(0).toString(16)} `);
 
+  // Past the cap new colors are simply left as they are. (Never rescan from here: a page with
+  // more distinct colors than the cap would rescan forever.)
   function add(rule) {
-    if (rules.has(rule)) return;
-    if (rules.size >= MAX_RULES) return reset();
+    if (rules.has(rule) || rules.size >= MAX_RULES) return;
     rules.add(rule);
     try {
       sheet.insertRule(rule, sheet.cssRules.length);
@@ -34,20 +39,42 @@
     }
   }
 
+  // ---- inline svg -----------------------------------------------------------------------------
+  // Two things an svg's paint must respect:
+  //  - a <mask> or <clipPath> is black-and-white by definition: never touch what is inside;
+  //  - an svg that paints its own light backing (a chart, a QR code) is a picture whose dark
+  //    marks are meant to sit on that backing: leave all of its paint alone.
+  const STENCIL = ':not(mask *, clipPath *)';
+  const light = new Set(); // selectors matching explicitly light fills seen in inline svgs
+  const unbacked = () => `svg${light.size ? `:not(:has(${[...light].join(',')}))` : ''}`;
+  // `inner` (an attribute selector) on the shapes of an svg with no light backing, or on that svg itself
+  const svgPaint = (inner) => `${unbacked()} ${inner}${STENCIL},${unbacked()}${inner}`;
+
+  function isLight(value) {
+    const rgba = legacyColor(value);
+    return !!rgba && rgba[3] >= 0.5 && color.toOklch(rgba[0], rgba[1], rgba[2])[0] >= 0.85;
+  }
+  function noteLight(selector) {
+    const sel = selector + STENCIL;
+    if (light.has(sel) || light.size >= MAX_LIGHT) return;
+    light.add(sel);
+    queueReset(); // rules written before this backing was known have to be rewritten
+  }
+
   // An inline background image: ask what it should become; if that is not known yet, come
   // back to this attribute text when it is.
-  function backgroundFix(value, text) {
+  function backgroundFix(value, text, key, inSvg) {
     const url = value.includes('url(') && cssvalue.soleUrl(value, document.baseURI);
     if (!url) return null;
     const fix = D.bgimages.fixFor(url, null, () => {
       if (!active) return;
-      seen.delete(`style=${text}`);
-      styleAttr(text);
+      seen.delete(key);
+      styleAttr(text, key, inSvg);
     });
     return fix || null;
   }
 
-  function styleAttr(text) {
+  function styleAttr(text, key, inSvg) {
     if (!QUICK.test(text)) return;
     const clipsText = /background-clip\s*:\s*text/i.test(text);
     for (const d of cssvalue.parseDeclarations(text)) {
@@ -60,7 +87,7 @@
         if (copies.length) out = copies.map((c) => `${c.prop}:${c.value} !important`).join(';');
       } else if (d.prop in PROPS) {
         let next = cssvalue.rewrite(d.prop, d.value, ctx(clipsText && d.prop === 'background-image' ? 'fg' : undefined));
-        if (next === null && d.prop === 'background-image') next = backgroundFix(d.value, text);
+        if (next === null && d.prop === 'background-image') next = backgroundFix(d.value, text, key, inSvg);
         if (next !== null) out = `${d.prop}:${next} !important`;
       } else if (cssvalue.isShorthand(d.prop)) {
         // an inline style already outranks every stylesheet rule: only speak up if something changed
@@ -70,7 +97,10 @@
       } else if (d.prop === 'color-scheme' && !/dark/i.test(d.value)) {
         out = 'color-scheme:dark !important';
       }
-      if (out) add(`${cssvalue.attrSelector('style', text, d.start, d.end)}{${out}}`);
+      const here = cssvalue.attrSelector('style', text, d.start, d.end);
+      const paint = inSvg && SVG_PAINT.has(d.prop);
+      if (paint && d.prop === 'fill' && isLight(d.value)) noteLight(here);
+      if (out) add(`${paint ? svgPaint(here) : here}{${out}}`);
     }
   }
 
@@ -107,20 +137,24 @@
   }
 
   function svgAttr(name, value) {
+    const here = `[${name}="${quote(value)}"]`;
+    if (name === 'fill' && isLight(value)) noteLight(here);
     const next = cssvalue.rewrite(name, value, ctx());
-    if (next !== null) add(`:where([${name}="${quote(value)}"]){${name}:${next}}`);
+    if (next !== null) add(`:where(${svgPaint(here)}){${name}:${next}}`);
   }
 
   function attr(el, name) {
     const value = el.getAttribute(name);
     if (!value) return;
-    const key = `${name}=${value}`;
+    const inSvg = el.namespaceURI === SVG_NS;
+    // the same text can mean different things on different elements (color on <font> vs <link>)
+    const key = name === 'style' ? `${inSvg ? 'svg' : ''}|style=${value}` : `${el.localName}|${name}=${value}`;
     if (seen.has(key)) return;
     if (seen.size > 40000) seen.clear();
     seen.add(key);
-    if (name === 'style') styleAttr(value);
+    if (name === 'style') styleAttr(value, key, inSvg);
     else if (name === 'fill' || name === 'stroke') {
-      if (el.namespaceURI === SVG_NS) svgAttr(name, value);
+      if (inSvg) svgAttr(name, value);
     } else legacyAttr(el, name, value);
   }
 
@@ -137,7 +171,15 @@
     rules.clear();
     seen.clear();
     sheet.replaceSync('');
-    queueMicrotask(() => active && scopes.all().forEach(scan));
+    scopes.all().forEach(scan);
+  }
+  function queueReset() {
+    if (resetQueued) return;
+    resetQueued = true;
+    queueMicrotask(() => {
+      resetQueued = false;
+      if (active) reset();
+    });
   }
 
   scopes.addProvider(() => (active ? [sheet] : null));
@@ -157,7 +199,7 @@
     const same = theme && nextTheme.key === theme.key;
     theme = nextTheme;
     sheet ||= scopes.createSheet();
-    if (active) return same ? undefined : reset();
+    if (active) return same ? undefined : queueReset();
     active = true;
     scopes.all().forEach(scan);
     scopes.applyAll();
@@ -168,6 +210,7 @@
     active = false;
     rules.clear();
     seen.clear();
+    light.clear();
     sheet.replaceSync('');
     scopes.applyAll();
   }

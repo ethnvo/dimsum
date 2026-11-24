@@ -171,3 +171,38 @@ test('the toolbar button says what Dimsum is doing on each tab', async () => {
   await waitFor(async () => (await title(light.id)) === 'Dimsum: off for this site', { message: 'off tab title' });
   for (const p of [light.page, light.popup, dark.page, dark.popup]) await p.close();
 });
+
+test('a slider change is saved even if the popup closes right away', async () => {
+  const { page, popup } = await withPopup('pop-quick', 'light.html');
+  try {
+    await popup.locator('#surface').fill('0.15');
+    await popup.close();
+    await waitFor(async () => (await getStorage(browser, 'settings')).settings?.surface === 0.15, { timeout: 2000, message: 'the value to be stored' });
+  } finally {
+    await setStorage(browser, { settings: {} });
+  }
+  await page.close();
+});
+
+test('while a slider is being dragged the page follows along, not only at the end', async () => {
+  const { page, popup } = await withPopup('pop-drag', 'light.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  try {
+    // a drag: a stream of input events with no change event until the mouse is released
+    await popup.evaluate(async () => {
+      const slider = document.getElementById('surface');
+      for (let i = 0; i < 12; i++) {
+        slider.value = String(0.2 - i * 0.005);
+        slider.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      window.stillDragging = true;
+    });
+    const stored = (await getStorage(browser, 'settings')).settings?.surface;
+    assert.ok(stored !== undefined && stored < 0.2, `nothing was saved during the drag (stored: ${stored})`);
+  } finally {
+    await setStorage(browser, { settings: {} });
+  }
+  await page.close();
+  await popup.close();
+});

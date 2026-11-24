@@ -18,6 +18,8 @@
     analyze: (url) => send({ type: 'dimsum:image', url }).then((r) => (r && r.ok ? r : null)),
     // a light copy (data: url) of a dark glyph image this page cannot read itself, or null
     flip: (url, theme) => send({ type: 'dimsum:flip', url, surface: theme.bg.pole, text: theme.fg.hi }).then((r) => (r && r.ok ? r.data : null)),
+    // what the top page of this tab is doing (asked by frames), or null
+    top: () => send({ type: 'dimsum:top' }),
     // tell the worker what this tab is doing (drives the toolbar icon)
     status: (state) => send({ type: 'dimsum:status', state }),
   };

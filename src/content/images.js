@@ -9,7 +9,8 @@
 
   const NONE = { kind: 'none', amount: 0 };
   const MAX_RULES = 3000;
-  const quote = (s) => s.replace(/["\\]/g, '\\$&').replace(/\n/g, '\\a ');
+  // for use inside a double-quoted CSS string: quotes, backslashes and every control character
+  const quote = (s) => s.replace(/["\\]/g, '\\$&').replace(/[\x00-\x1f\x7f]/g, (ch) => `\\${ch.charCodeAt(0).toString(16)} `);
 
   let active = false;
   let strength = 0.28;
@@ -52,18 +53,20 @@
     if (verdict.kind === 'glyph' && !(detect.backdropOf(img, D.engine.isActive()) < 0.45)) return;
     const rule = ruleFor(sel, verdict, verdict.kind === 'glare' && textOver(img));
     if (applied.get(sel) === rule) return;
-    if (applied.size >= MAX_RULES) applied.clear();
-    const fresh = !applied.has(sel);
-    applied.set(sel, rule);
-    if (fresh) {
-      try {
-        sheet.insertRule(rule, sheet.cssRules.length);
-        return;
-      } catch {
-        /* fall through to a full rebuild */
-      }
+    if (applied.size >= MAX_RULES) {
+      applied.clear();
+      sheet.replaceSync('');
     }
-    rebuild();
+    if (applied.has(sel)) {
+      applied.set(sel, rule);
+      return rebuild(); // same image, different treatment
+    }
+    try {
+      sheet.insertRule(rule, sheet.cssRules.length);
+      applied.set(sel, rule);
+    } catch {
+      /* a selector the parser will not take: this image goes without, the others are unaffected */
+    }
   }
 
   // Text inside something with its own solid background (a tooltip, a button, a caption chip)
@@ -76,6 +79,15 @@
     return false;
   }
 
+  // Does this element hold any text at all? (Stops at the first bit found.)
+  function hasText(el) {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(), seen = 0; n && seen < 200; n = walker.nextNode(), seen++) {
+      if (n.nodeValue.trim()) return true;
+    }
+    return false;
+  }
+
   // Is text laid out on top of this picture (a hero banner, a card with a caption over it)?
   // Geometry is enough: text whose box sits inside the picture's box is either over it or hidden.
   function textOver(img) {
@@ -84,7 +96,7 @@
     // climb past wrappers that hold only the picture (<picture>, media containers) to the
     // nearest block that has any text in it
     let box = img.parentElement;
-    for (let hops = 0; box && hops < 8 && !box.textContent.trim(); hops++) box = box.parentElement;
+    for (let hops = 0; box && hops < 8 && !hasText(box); hops++) box = box.parentElement;
     if (!box) return false;
     const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
     const range = document.createRange();

@@ -1,10 +1,29 @@
 // Background worker: fetches things pages cannot read themselves (stylesheets and images on
 // other origins), and keeps the toolbar icon and keyboard shortcut working.
-importScripts('shared/color.js', 'shared/settings.js', 'shared/imagestats.js');
+importScripts('shared/color.js', 'shared/settings.js', 'shared/imagestats.js', 'shared/netguard.js');
 
-const { settings, imagestats, color } = globalThis.Dimsum;
+const { settings, imagestats, color, netguard } = globalThis.Dimsum;
 const MAX_CSS_BYTES = 4 * 1024 * 1024;
 const cssCache = new Map();
+
+// Reads a response body, giving up as soon as it grows past `max` bytes.
+async function readCapped(resp, max) {
+  if (Number(resp.headers.get('content-length') || 0) > max) throw new Error('too large');
+  const reader = resp.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      reader.cancel().catch(() => {});
+      throw new Error('too large');
+    }
+    chunks.push(value);
+  }
+  return new Blob(chunks, { type: resp.headers.get('content-type') || '' });
+}
 
 async function fetchCss(url) {
   if (cssCache.has(url)) return cssCache.get(url);
@@ -14,8 +33,7 @@ async function fetchCss(url) {
   if (!resp.ok) throw new Error(`css ${resp.status}`);
   const type = resp.headers.get('content-type') || '';
   if (!/text\/css/i.test(type)) throw new Error('not css');
-  const text = await resp.text();
-  if (text.length > MAX_CSS_BYTES) throw new Error('css too large');
+  const text = await (await readCapped(resp, MAX_CSS_BYTES)).text();
   if (cssCache.size >= 60) cssCache.delete(cssCache.keys().next().value);
   cssCache.set(url, text);
   return text;
@@ -25,29 +43,28 @@ const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
 const MAX_SVG_CHARS = 400 * 1024;
 const imageCache = new Map();
 
-// Measures an image the page itself is not allowed to read. Only statistics go back
-// (or, for svg, the markup of a publicly fetchable file) - never pixels, never cookies.
+function thumbnailStats(bmp) {
+  const [w, h] = imagestats.fit(bmp.width, bmp.height);
+  const pen = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true });
+  pen.drawImage(bmp, 0, 0, w, h);
+  return imagestats.measure(pen.getImageData(0, 0, w, h).data, w, h);
+}
+
+// Measures an image the page itself is not allowed to read: what goes back is a handful of
+// statistics, or for svg the markup of the (cookie-less, publicly fetchable) file.
 async function analyzeImage(url) {
   if (imageCache.has(url)) return imageCache.get(url);
   const resp = await fetch(url, { credentials: 'omit', redirect: 'follow' });
   if (!resp.ok) throw new Error(`image ${resp.status}`);
   const type = (resp.headers.get('content-type') || '').toLowerCase();
-  if (Number(resp.headers.get('content-length') || 0) > MAX_IMAGE_BYTES) throw new Error('image too large');
   let result;
   if (type.includes('svg')) {
-    const svg = await resp.text();
-    if (svg.length > MAX_SVG_CHARS) throw new Error('svg too large');
-    result = { svg };
+    result = { svg: await (await readCapped(resp, MAX_SVG_CHARS)).text() };
   } else {
     if (type && !type.startsWith('image/') && !type.includes('octet-stream')) throw new Error('not an image');
-    const blob = await resp.blob();
-    if (blob.size > MAX_IMAGE_BYTES) throw new Error('image too large');
-    const bmp = await createImageBitmap(blob, { resizeWidth: imagestats.SIDE * 2, resizeQuality: 'low' });
-    const [w, h] = imagestats.fit(bmp.width, bmp.height);
-    const pen = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true });
-    pen.drawImage(bmp, 0, 0, w, h);
+    const bmp = await createImageBitmap(await readCapped(resp, MAX_IMAGE_BYTES), { resizeWidth: imagestats.SIDE * 2, resizeQuality: 'low' });
+    result = { stats: thumbnailStats(bmp) };
     bmp.close();
-    result = { stats: imagestats.measure(pen.getImageData(0, 0, w, h).data, w, h) };
   }
   if (imageCache.size >= 3000) imageCache.delete(imageCache.keys().next().value);
   imageCache.set(url, result);
@@ -55,31 +72,44 @@ async function analyzeImage(url) {
 }
 
 // A light copy of a small dark glyph (an icon sprite from another origin), as a data: url.
+// Only for images that really are small dark glyphs: this hands pixels back to the page.
 async function flipImage(url, surface, text) {
   const resp = await fetch(url, { credentials: 'omit', redirect: 'follow' });
   if (!resp.ok) throw new Error(`image ${resp.status}`);
-  const blob = await resp.blob();
-  if (blob.size > 2 * 1024 * 1024) throw new Error('too large for an icon');
-  const bmp = await createImageBitmap(blob);
-  if (Math.max(bmp.width, bmp.height) > 512) throw new Error('too large for an icon');
-  const canvas = new OffscreenCanvas(bmp.width, bmp.height);
-  const pen = canvas.getContext('2d');
-  pen.drawImage(bmp, 0, 0);
-  bmp.close();
-  const pixels = pen.getImageData(0, 0, canvas.width, canvas.height);
-  imagestats.lighten(pixels.data, color.makeTheme({ surface, text }));
-  pen.putImageData(pixels, 0, 0);
-  const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return `data:image/png;base64,${btoa(binary)}`;
+  const bmp = await createImageBitmap(await readCapped(resp, 2 * 1024 * 1024));
+  try {
+    if (Math.max(bmp.width, bmp.height) > 512) throw new Error('too large for an icon');
+    if (imagestats.classify(thumbnailStats(bmp)).kind !== 'glyph') throw new Error('not a glyph');
+    const canvas = new OffscreenCanvas(bmp.width, bmp.height);
+    const pen = canvas.getContext('2d');
+    pen.drawImage(bmp, 0, 0);
+    const pixels = pen.getImageData(0, 0, canvas.width, canvas.height);
+    imagestats.lighten(pixels.data, color.makeTheme({ surface, text }));
+    pen.putImageData(pixels, 0, 0);
+    const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return `data:image/png;base64,${btoa(binary)}`;
+  } finally {
+    bmp.close();
+  }
 }
+
+// A request is served only if it comes from a tab, and only for addresses that tab's page may
+// have fetched for it (see netguard.js).
+const allowed = (sender, url) => !!sender.tab && netguard.mayFetch(sender.url || sender.tab.url, url);
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg.type !== 'string' || !msg.type.startsWith('dimsum:')) return false;
   if (msg.type === 'dimsum:css') {
-    if (!sender.tab || !/^https?:/i.test(msg.url || '')) return sendResponse({ ok: false }), false;
+    if (!allowed(sender, msg.url)) return sendResponse({ ok: false }), false;
     fetchCss(msg.url).then((text) => sendResponse({ ok: true, text }), () => sendResponse({ ok: false }));
+    return true;
+  }
+  if (msg.type === 'dimsum:top') {
+    // a frame asking what the top page of its tab is doing
+    if (!sender.tab) return sendResponse(null), false;
+    chrome.tabs.sendMessage(sender.tab.id, { type: 'dimsum:state' }, { frameId: 0 }).then(sendResponse, () => sendResponse(null));
     return true;
   }
   if (msg.type === 'dimsum:status') {
@@ -87,12 +117,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return false;
   }
   if (msg.type === 'dimsum:flip') {
-    if (!sender.tab || !/^https?:/i.test(msg.url || '')) return sendResponse({ ok: false }), false;
+    if (!allowed(sender, msg.url)) return sendResponse({ ok: false }), false;
     flipImage(msg.url, Number(msg.surface), Number(msg.text)).then((data) => sendResponse({ ok: true, data }), () => sendResponse({ ok: false }));
     return true;
   }
   if (msg.type === 'dimsum:image') {
-    if (!sender.tab || !/^https?:/i.test(msg.url || '')) return sendResponse({ ok: false }), false;
+    if (!allowed(sender, msg.url)) return sendResponse({ ok: false }), false;
     analyzeImage(msg.url).then((r) => sendResponse({ ok: true, ...r }), () => sendResponse({ ok: false }));
     return true;
   }
@@ -152,7 +182,7 @@ async function toggleSite(tabId) {
 globalThis.Dimsum.toggleSite = toggleSite;
 
 chrome.commands.onCommand.addListener((command, tab) => {
-  if (command === 'toggle-site' && tab && tab.id !== undefined) toggleSite(tab.id);
+  if (command === 'toggle-site' && tab && tab.id !== undefined) toggleSite(tab.id).catch(() => {});
 });
 
 // ---- housekeeping ----------------------------------------------------------------------------

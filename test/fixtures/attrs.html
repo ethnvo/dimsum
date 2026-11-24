@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Color attributes in odd places</title>
+<!-- same attribute text as the <font> below, on an element where it means something else -->
+<link rel="mask-icon" href="/logo.svg" color="#000000">
+<style>body { background: #fff; color: #000; margin: 0; } svg { display: block; margin: 4px; }</style>
+</head>
+<body>
+<font color="#000000" id="font">old-school text color</font>
+
+<!-- a mask is drawn in black and white by definition -->
+<svg id="masked" width="40" height="40">
+  <mask id="m"><rect width="40" height="40" fill="#fff"/><circle id="hole" cx="20" cy="20" r="12" fill="#000"/></mask>
+  <rect id="masked-rect" width="40" height="40" fill="#cc0000" mask="url(#m)"/>
+</svg>
+
+<!-- a picture with its own white backing: its dark marks are meant to sit on that white -->
+<svg id="chart" width="120" height="60">
+  <rect width="120" height="60" fill="#ffffff"/>
+  <text id="label" x="10" y="30" fill="#000000">axis</text>
+  <path id="line" d="M0 50L120 10" stroke="#333333" fill="none"/>
+</svg>
+<svg id="chart-styled" width="120" height="60">
+  <rect width="120" height="60" style="fill: rgb(255, 255, 255)"/>
+  <text id="label-styled" x="10" y="30" style="fill: rgb(42, 63, 95)">axis</text>
+</svg>
+
+<!-- a plain dark icon with no backing still has to turn light -->
+<svg id="icon" width="24" height="24" viewBox="0 0 24 24"><path id="icon-shape" d="M4 4h16v16H4z" fill="#000000"/></svg>
+</body>
+</html>

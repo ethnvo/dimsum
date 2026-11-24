@@ -75,11 +75,13 @@
     const text = [];
     // the body's background fills the whole viewport even where the body box does not reach
     let fallback = canvas;
+    let painted = 0; // how much of what we look at the page actually paints itself
     for (const el of [body, document.documentElement]) {
       if (!el) continue;
       const bg = parseComputed(getComputedStyle(el).backgroundColor);
       if (bg && bg[3] >= 0.5) {
         fallback = lightness(bg);
+        painted++;
         break;
       }
     }
@@ -90,8 +92,12 @@
         for (const fy of [0.1, 0.35, 0.6, 0.85]) {
           const els = document.elementsFromPoint(w * fx, h * fy);
           let L = backgroundUnder(els);
-          if (L === null) continue;
+          if (L === null) {
+            painted++;
+            continue;
+          }
           if (L === undefined) L = fallback;
+          else painted++;
           known++;
           if (L < DARK_BELOW) dark++;
           else if (L > LIGHT_ABOVE) light++;
@@ -103,6 +109,9 @@
         }
       }
     }
+    // A frame that paints no background at all shows whatever its host page has behind it:
+    // only the host knows whether that is dark.
+    if (!painted && window !== window.top) return 'bare';
     let verdict;
     if (!known) verdict = fallback < DARK_BELOW ? 'dark' : 'light';
     else verdict = dark / known >= 0.7 ? 'dark' : 'light';

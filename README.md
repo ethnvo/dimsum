@@ -46,7 +46,8 @@ Click the icon:
 For each stylesheet a page has, Dimsum builds one extra stylesheet with the same selectors,
 in the same `@media` / `@layer` / nesting context, holding only the converted color
 declarations, and adopts it after the page's own. The site's cascade still decides which
-rule wins; the winner's converted twin sits right behind it.
+rule wins; the winner's twin sits right behind it. (Every color declaration gets a twin,
+converted or not, so a twin can never outrank a rule the original lost to.)
 
 - Colors are converted in OKLCH, so "lightness" means what the eye sees. Dark backgrounds
   and light text pass through unchanged, which is why a half-dark page comes out right.
@@ -58,18 +59,26 @@ rule wins; the winner's converted twin sits right behind it.
 - Inline styles and old color attributes get rules keyed on the attribute text itself
   (`[style*=";background-color: rgb(255, 255, 255);"]`), images get rules keyed on their
   `src`.
-- Stylesheets and images on other origins are read by the background worker: without
-  cookies, stylesheets as text, images only as statistics.
+- Stylesheets and images on other origins are fetched by the background worker, without
+  cookies. Stylesheets are read as text. Images come back as a handful of statistics; the one
+  exception is a small dark icon used as a CSS background, which comes back as a recolored
+  copy. A public page cannot make the worker fetch anything from your private network.
 
-Nothing leaves your machine. The only thing stored is your settings, a per-site
+Nothing leaves your machine. The only things stored are your settings, a per-site
 dark/light note, and one `dimsum` key in each site's local storage (so the next visit can
 start dark before settings load).
 
 ## Known limits
 
 - Content drawn on a `<canvas>` or inside a plugin cannot be recolored; use simple invert.
-- Charts that read colors from JavaScript keep their light-theme colors.
+- Charts keep their light-theme colors: ones drawn by script read their colors from
+  JavaScript, and an inline SVG that paints its own white backing is left alone on purpose
+  (its dark marks are meant to sit on that white).
 - Text over a bright photo is handled by dimming the photo hard, which is safe but not pretty.
+- Rules inside an anonymous `@layer` are not converted (there is no way to rejoin such a layer).
+- A stylesheet whose rules are edited in place by script, without rules being added or
+  removed, is not re-read.
+- Where a site's own `!important` rule overrides an inline style, the inline color can win.
 - `chrome://` pages and the Chrome Web Store are off limits to all extensions.
 
 ## Development

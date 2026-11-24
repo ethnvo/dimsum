@@ -190,6 +190,30 @@ test('an inline-styled page keeps its exact DOM, editable content included', asy
   await reference.close();
 });
 
+test('a color attribute on an element where it means something else does not hide the same value elsewhere', async () => {
+  const page = await converted('attrs', 'attrs.html');
+  await untilColor(page, '#font', 'color', INK);
+  await page.close();
+});
+
+test('svg masks keep their black and white', async () => {
+  const page = await converted('attrs', 'attrs.html');
+  await untilColor(page, '#icon-shape', 'fill', INK); // the page has been processed
+  assert.equal(await colorOf(page, '#hole', 'fill'), 'rgb(0, 0, 0)');
+  const [r, g, b] = await pixelOf(page, '#masked'); // the centre is the hole: the page shows through
+  assert.ok(r < 60 && g < 60 && b < 60, `hole shows ${[r, g, b]}`);
+  await page.close();
+});
+
+test('an inline svg with its own white backing keeps its dark marks; a bare dark icon still turns light', async () => {
+  const page = await converted('attrs', 'attrs.html');
+  await untilColor(page, '#icon-shape', 'fill', INK);
+  assert.equal(await colorOf(page, '#label', 'fill'), 'rgb(0, 0, 0)');
+  assert.equal(await colorOf(page, '#line', 'stroke'), 'rgb(51, 51, 51)');
+  assert.equal(await colorOf(page, '#label-styled', 'fill'), 'rgb(42, 63, 95)');
+  await page.close();
+});
+
 // ---- shadow DOM ---------------------------------------------------------------------------------
 
 test('styles inside shadow roots are converted: open, nested, closed, shared adopted sheets', async () => {

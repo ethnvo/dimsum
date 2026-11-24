@@ -145,3 +145,55 @@ test('widgets removed from a long-lived page are let go of (nothing of theirs is
   assert.ok(Number(left) < baseline + 150);
   await page.close();
 });
+
+// ---- frames with no background of their own ----------------------------------------------------
+
+const insideFrame = async (page) => { const b = await page.locator('#widget').boundingBox(); return decodePng(await page.screenshot()).at(Math.round(b.x + 250), Math.round(b.y + 90)); };
+
+test('a see-through frame on an already-dark site stays see-through', async () => {
+  const page = await open('framedark', 'frame-dark.html');
+  await page.waitForTimeout(1500);
+  assert.deepEqual(await insideFrame(page), [16, 40, 60], 'the host page should show through the frame');
+  await page.close();
+});
+
+test('a see-through frame on a page we darkened is darkened with it, and stays see-through', async () => {
+  const page = await open('framelight', 'frame-light.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  const frame = await waitFor(async () => (await page.$('#widget')).contentFrame(), { message: 'the frame' });
+  await waitFor(async () => (await frame.evaluate(() => getComputedStyle(document.getElementById('words')).color)) !== 'rgb(0, 0, 0)', { message: 'the frame text to turn light' });
+  assert.deepEqual(await insideFrame(page), [23, 23, 23], 'the darkened host page should show through the frame');
+  await page.close();
+});
+
+// ---- following a site's own theme switch -----------------------------------------------------------
+
+test('a user flipping the site theme back and forth many times is followed every time', async () => {
+  const page = await open('flipper', 'toggle.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  for (let i = 0; i < 5; i++) {
+    await page.evaluate(() => window.toggleTheme()); // site goes dark by itself
+    await untilColor(page, '.cta', 'background-color', WHITE, { timeout: 8000, message: `round ${i}: stepping back` });
+    await page.evaluate(() => window.toggleTheme()); // site goes light again
+    await untilColor(page, 'body', 'background-color', SURFACE, { timeout: 8000, message: `round ${i}: coming back` });
+  }
+  await page.close();
+});
+
+test('a theme switch with an unrecognisable name is still noticed, just not instantly', { timeout: 40000 }, async () => {
+  const page = await open('oddtoggle', 'toggle-odd.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  await page.waitForTimeout(2500); // past the look that follows page load
+  await page.evaluate(() => window.toggleTheme());
+  await untilColor(page, '.cta', 'background-color', WHITE, { timeout: 15000 });
+  await page.close();
+});
+
+test('"never on this site" also removes the note that makes the next visit start dark', async () => {
+  const page = await open('nohint', 'light.html');
+  await untilColor(page, 'body', 'background-color', SURFACE);
+  await waitFor(() => page.evaluate(() => localStorage.getItem('dimsum') === 'l'), { message: 'the note to be written' });
+  await setStorage(browser, { [`s:${server.host('nohint')}`]: { mode: 'off' } });
+  await waitFor(() => page.evaluate(() => localStorage.getItem('dimsum') === null), { message: 'the note to be removed' });
+  await page.close();
+});
