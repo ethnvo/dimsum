@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>A light page that opens a dark popup</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { background: #fff; color: #111; font: 16px sans-serif; }
+  .card { background: #fff; border: 1px solid #ddd; margin: 16px; padding: 16px; height: 30vh; }
+  .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, .75); z-index: 2000; }
+  .box { position: fixed; left: 25%; top: 8%; width: 50%; height: 84%; background: #1b1f23; color: #fff; z-index: 2001; }
+  .viewer { position: fixed; inset: 0; background: #0b0b0b; color: #fff; z-index: 2000; }
+  dialog { width: 50%; height: 84%; background: #1b1f23; color: #fff; border: 0; }
+  dialog::backdrop { background: rgba(0, 0, 0, .75); }
+  /* an app that lives in one sheet fixed to the window, and has a dark theme of its own */
+  .shell { position: fixed; inset: 0; background: #fff; color: #111; overflow: auto; }
+  .shell .card { background: inherit; }
+  .shell.night { background: #101214; color: #eee; }
+  .shell.night .card { border-color: #333; }
+</style>
+</head>
+<body>
+<script>
+  const shell = new URLSearchParams(location.search).get('how') === 'shell';
+  const host = shell ? Object.assign(document.createElement('div'), { className: 'shell', id: 'shell' }) : document.body;
+  if (shell) document.body.append(host);
+  for (let i = 0; i < 2; i++) host.insertAdjacentHTML('beforeend', `<div class="card" id="card${i}"><h2>A profile</h2><p>Some words about a person.</p></div>`);
+  const add = (tag, cls) => { const el = Object.assign(document.createElement(tag), { className: cls, textContent: cls === 'scrim' ? '' : 'a photo, enlarged' }); el.dataset.popup = ''; document.body.append(el); return el; };
+  window.openPopup = (how) => {
+    if (how === 'div') { add('div', 'scrim'); add('div', 'box'); }
+    if (how === 'viewer') add('div', 'viewer');
+    if (how === 'dialog') add('dialog', '').showModal();
+  };
+  window.closePopup = () => document.querySelectorAll('[data-popup]').forEach((el) => el.remove());
+  host.insertAdjacentHTML('beforeend', '<button id="theme">night</button>');
+  document.getElementById('theme').onclick = () => host.classList.add('night');
+</script>
+</body>
+</html>

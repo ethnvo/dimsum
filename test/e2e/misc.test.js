@@ -251,6 +251,32 @@ test('a dark site that briefly shows a full-screen light viewer goes back to bei
   await page.close();
 });
 
+test('a dark popup over a light page (a photo enlarged, a dialog) does not get the page under it let go', { timeout: 120000 }, async () => {
+  for (const how of ['div', 'dialog', 'viewer']) {
+    const host = `popup-${how}`;
+    const page = await open(host, 'popup.html');
+    await untilColor(page, '#card0', 'background-color', SURFACE);
+    await page.evaluate((h) => window.openPopup(h), how);
+    await page.waitForTimeout(7000);
+    const st = await state(browser, `${host}.localhost`);
+    assert.equal(st.active, true, `${how}: ${JSON.stringify(st.look)}`);
+    assert.equal(await colorOf(page, '#card0', 'background-color'), SURFACE, how);
+    await page.evaluate(() => window.closePopup());
+    await page.waitForTimeout(1500);
+    assert.equal(await colorOf(page, '#card0', 'background-color'), SURFACE, `${how}, closed again`);
+    await page.close();
+  }
+});
+
+test('an app in a sheet fixed to the window that turns dark itself is still let go', { timeout: 60000 }, async () => {
+  const page = await open('popup-shell', 'popup.html?how=shell');
+  await untilColor(page, '#shell', 'background-color', SURFACE);
+  await page.click('#theme');
+  await waitFor(async () => (await state(browser, 'popup-shell.localhost')).active === false, { timeout: 30000, interval: 300, message: 'the app to be let go' });
+  assert.equal(await colorOf(page, '#shell', 'background-color'), 'rgb(16, 18, 20)');
+  await page.close();
+});
+
 // ---- pages with dark parts and light parts ---------------------------------------------------------
 
 const settled = (host) => waitFor(async () => (await state(browser, `${host}.localhost`))?.verdict, { message: 'a verdict' });
