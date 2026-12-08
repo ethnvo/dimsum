@@ -207,9 +207,13 @@
   function makeTheme(opts = {}) {
     const P = clamp(Number(opts.surface ?? DEFAULT_SURFACE), 0, 0.32);
     const HI = clamp(Number(opts.text ?? DEFAULT_TEXT), 0.7, 1);
+    const bg = Object.freeze({ pole: P, slope: 0.62, cap: 0.42, gain: 1 });
+    const border = Object.freeze({ pole: P + 0.08, slope: 0.6, cap: 0.46, gain: 2.4 });
     return Object.freeze({
-      bg: Object.freeze({ pole: P, slope: 0.62, cap: 0.42, gain: 1 }),
-      border: Object.freeze({ pole: P + 0.08, slope: 0.6, cap: 0.46, gain: 2.4 }),
+      bg,
+      border,
+      shadow: border, // a shadow that spreads: an edge's numbers, but see `sheer`
+      glow: bg, // ...and one under text
       fg: Object.freeze({ hi: HI, slope: 0.4, chroma: 0.1 }),
       key: `${P}|${HI}`,
     });
@@ -227,6 +231,20 @@
     return Math.max(l, p.hi - p.slope * l + p.chroma * c);
   }
 
+  // A dark color you can see through is not a dark thing: over a white page it is a light
+  // gray line, or a faint tint (a hover, a selected row, a column on a board). Left dark it
+  // would be nothing at all over a dark page, so it is lifted the way text is, keeping its
+  // alpha - the fainter it is, the more. An edge is lifted at any alpha short of solid; a
+  // background only while it is faint: from there up it is a scrim, laid over a page to dim
+  // it. Shadows are never lifted (a shadow that spreads is meant to be dark; kinds `shadow`
+  // and `glow`), and neither is what cannot be seen at all.
+  //   SHEER[kind] = [alpha where the lifting ends, how fast it sets in below that]
+  const SHEER = { bg: [0.3, 10], border: [1, 2] };
+  function sheer(kind, alpha) {
+    const s = SHEER[kind];
+    return s && alpha > 0 && alpha < 1 ? clamp((s[0] - alpha) * s[1], 0, 1) : 0;
+  }
+
   function transform(kind, rgba, theme) {
     const [L, C, H] = toOklch(rgba[0], rgba[1], rgba[2]);
     let L2, C2;
@@ -235,7 +253,11 @@
       C2 = Math.min(C, Math.max((C * (1 - L2)) / Math.max(1 - L, 0.001), 0.56 * (1 - L2)));
     } else {
       L2 = darkenL(theme[kind], L, C);
+      const w = sheer(kind, rgba[3] ?? 1);
+      if (w) L2 += Math.max(0, theme.fg.hi - theme.fg.slope * L - L) * w;
       C2 = Math.min(C, Math.max((C * L2) / Math.max(L, 0.001), 0.17 * L2));
+      // (lifted, it has only the room for color that text has up there)
+      if (w) C2 = Math.min(C2, Math.max((C * (1 - L2)) / Math.max(1 - L, 0.001), 0.56 * (1 - L2)));
     }
     const [r, g, b] = fromOklch(L2, C2, H);
     // No visible change at 8 bits means no change at all: callers rely on getting the input back.
@@ -245,7 +267,7 @@
 
   const n = (v) => String(+v.toFixed(4));
 
-  const LETTER = { bg: 'b', fg: 'f', border: 'e' };
+  const LETTER = { bg: 'b', fg: 'f', border: 'e', shadow: 'd', glow: 't' };
 
   // The same transform as CSS the browser evaluates, for colors only it can resolve.
   // Chrome throws the hue away when it converts a faintly tinted gray to OKLCH (and would
@@ -262,7 +284,7 @@
   // Declarations defining --dimsum-L<k> / --dimsum-C<k> for the theme.
   function formulas(theme) {
     let out = '';
-    for (const kind of ['bg', 'border', 'fg']) {
+    for (const kind of ['bg', 'border', 'shadow', 'glow', 'fg']) {
       let L, C;
       if (kind === 'fg') {
         const p = theme.fg;
@@ -271,7 +293,9 @@
       } else {
         const p = theme[kind];
         L = `min(l, ${n(p.cap)} + clamp(0, c - 2.5, 5) * ${n(p.gain / 100)} - max(0, l - 0.7) * 0.35, ${n(p.pole)} + ${n(p.slope)} * (1 - l) + 0.012 * c)`;
-        C = `min(c, max(c * ${L} / max(l, 0.001), 17 * ${L}))`;
+        // (see `sheer`; fully transparent is not told apart here - there is nothing to see)
+        if (SHEER[kind]) L = `calc(${L} + max(0, ${n(theme.fg.hi)} - ${n(theme.fg.slope + 1)} * l) * clamp(0, (${SHEER[kind][0]} - alpha) * ${SHEER[kind][1]}, 1))`;
+        C = `min(c, max(c * ${L} / max(l, 0.001), 17 * ${L})${SHEER[kind] ? `, max(c * (1 - ${L}) / max(1 - l, 0.001), 56 * (1 - ${L}))` : ''})`;
       }
       out += `--dimsum-L${LETTER[kind]}:${L};--dimsum-C${LETTER[kind]}:calc(${C} / 100);`;
     }

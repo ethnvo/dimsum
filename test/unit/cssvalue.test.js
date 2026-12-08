@@ -898,3 +898,23 @@ test('a bracket left open at the end of a style attribute is closed there, as th
   // nothing changes for a value that is whole
   assert.deepEqual(cssvalue.parseDeclarations('color: var(--a); margin: 0').map((d) => d.value), ['var(--a)', '0']);
 });
+
+// Jira: border: var(--ds-border-width, 1px) solid transparent, on every tab.
+test('border shorthand: transparent next to a variable that is not a color stays transparent', () => {
+  const c = mk({ varType: (n) => (n === '--w' ? false : undefined) });
+  assert.deepEqual(sh('border', 'var(--w, 1px) solid transparent', c), [{ prop: 'border-color', value: 'transparent' }]);
+  assert.deepEqual(sh('outline', 'var(--w) solid currentColor', c), [{ prop: 'outline-color', value: 'currentColor' }]);
+});
+
+test('a see-through dark edge is lifted, drawn as a border or as a shadow without blur; a shadow that spreads is not', () => {
+  const light = (v) => /rgba\((2\d\d), (2\d\d), (2\d\d), 0\.14\)/.test(v);
+  assert.ok(light(rw('border-top-color', 'rgba(11, 18, 14, 0.14)')), rw('border-top-color', 'rgba(11, 18, 14, 0.14)'));
+  assert.ok(light(rw('box-shadow', '0 0 0 1px rgba(11, 18, 14, 0.14)')));
+  assert.ok(light(rw('box-shadow', 'inset 0 -1px rgba(11, 18, 14, 0.14)')));
+  assert.equal(rw('box-shadow', '0 1px 3px rgba(11, 18, 14, 0.14)'), null);
+  assert.equal(rw('box-shadow', '0 1px var(--blur) rgba(11, 18, 14, 0.14)'), null);
+  assert.equal(rw('text-shadow', '0 1px 2px rgba(0, 0, 0, 0.2)'), null);
+  // a color in a variable: the edge reads its copy, the shadow has the browser work it out
+  assert.match(rw('box-shadow', '0 0 0 1px var(--surface)'), /var\(--dimsum-e-surface, /);
+  assert.match(rw('box-shadow', '0 2px 8px var(--surface)'), /^0 2px 8px oklch\(from .*var\(--dimsum-Ld\)/);
+});

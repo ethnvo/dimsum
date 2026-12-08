@@ -26,7 +26,7 @@
     'background-image': { kind: 'bg', mode: 'image' },
     'border-image-source': { kind: 'border', mode: 'image' },
     'box-shadow': { kind: 'border', mode: 'list' },
-    'text-shadow': { kind: 'bg', mode: 'list' },
+    'text-shadow': { kind: 'glow', mode: 'list' },
     'scrollbar-color': { kind: 'bg', mode: 'colors' },
   };
   for (const side of ['top', 'right', 'bottom', 'left', 'block-start', 'block-end', 'inline-start', 'inline-end']) {
@@ -272,6 +272,8 @@
   // holds bare components meant for hsl(var(--x)) or rgb(var(--x)).
 
   const copyName = (kind, name, wrapper = '') => `--dimsum-${color.LETTER[kind]}${wrapper}-${name.slice(2)}`;
+  // (shadows that spread are converted as kinds of their own, which have no copies: see `soft`)
+  const COPIED = new Set(['bg', 'fg', 'border']);
   const hasCopy = (name, ctx) => ctx.copies !== false && SAFE_NAME.test(name) && !(ctx.noCopies && ctx.noCopies.has(name));
 
   // A substitution token (var(), env(), ...) in a place where it stands for one color.
@@ -279,7 +281,7 @@
     const name = varName(k);
     const live = color.cssExpr(kind, k.s);
     if (ctx.touched) ctx.touched.n++;
-    return name && hasCopy(name, ctx) ? `var(${copyName(kind, name)}, ${live})` : live;
+    return name && COPIED.has(kind) && hasCopy(name, ctx) ? `var(${copyName(kind, name)}, ${live})` : live;
   }
 
   // `s` is one complete <color>. Returns its replacement, or `s` itself when nothing should change.
@@ -373,7 +375,7 @@
       return k.s;
     }
     // no copy to read: it holds no color itself (a toggle, a length...), or copies are off
-    if (ctx.copies === false || depth > 4 || (shape && shape.plain)) return own();
+    if (ctx.copies === false || !COPIED.has(kind) || depth > 4 || (shape && shape.plain)) return own();
     if (ctx.noCopies && ctx.noCopies.has(name)) {
       // a registered property that does not inherit: its copy must not inherit either
       if (!ctx.isolate) return own();
@@ -426,7 +428,7 @@
           at = start + side.k.s.length;
         }
         out += s.slice(at);
-      } else if (comp && hasCopy(comp[2], ctx) && (!comp[3] || !scan(comp[3]).some((k) => k.t === 'sep' && k.s === ','))) {
+      } else if (comp && COPIED.has(kind) && hasCopy(comp[2], ctx) && (!comp[3] || !scan(comp[3]).some((k) => k.t === 'sep' && k.s === ','))) {
         // hsl(var(--x)) or rgba(var(--x), a): components in a variable
         const fn = comp[1].toLowerCase();
         const opaque = `var(${copyName(kind, comp[2], fn[0])}, ${color.cssExpr(kind, `${fn}(var(${comp[2]}))`)})`;
@@ -555,7 +557,7 @@
             for (const kind of KINDS) part[f][kind] = chain(kind, cls.alias, f);
           }
         }
-      } else if (v && isClean(v)) {
+      } else if (v && (isClean(v) || leansOn(v)?.every((n) => settled(n, ctx)))) {
         // taken apart the way the shorthand itself would be
         const quiet = Object.create(ctx, { touched: { value: null }, kind: { value: undefined } });
         const as = (prop, c) => Object.fromEntries(shorthand(prop, v, c).map((d) => [d.prop, d.value]));
@@ -671,6 +673,23 @@
     return lengths.length === 4 && parseFloat(lengths[2].s) === 0 && HUGE.test(lengths[3].s);
   }
 
+  // A shadow that spreads (it has a blur, or lengths only the browser can work out) is a
+  // shadow, and dark is what it is meant to be. One with no blur is an edge drawn with a
+  // shadow: a ring, a hairline - and a dark one you can see through is lifted like any
+  // border (see color.js, `sheer`).
+  function soft(layer) {
+    const items = solid(layer).filter((k) => !(k.t === 'ident' && /^inset$/i.test(k.s)));
+    const lengths = [];
+    for (const [i, k] of items.entries()) {
+      if (k.t === 'num') lengths.push(k.s);
+      else if (isColorLiteral(k) || (k.t === 'ident' && /^(?:transparent|currentcolor)$/i.test(k.s))) continue;
+      // a variable: after three lengths it is the spread or the color, right after the
+      // offsets and last of all it is the color - anywhere else it may be the blur
+      else if (!isSubst(k) || lengths.length < 2 || (lengths.length === 2 && i < items.length - 1)) return true;
+    }
+    return lengths.length < 2 || (lengths.length >= 3 && parseFloat(lengths[2]) !== 0);
+  }
+
   // Converts every color in a token run. `all`: bare variables are colors by position.
   // `all`: every variable is a color. `stretch`: a variable that is not a plain color may be
   // holding a stretch of this value with colors inside (true inside gradients, and for values
@@ -741,7 +760,7 @@
       // each shadow by itself: most are edges, some are surfaces (see isFill)
       let changed = false;
       const layers = splitLayers(tokens).map((layer) => {
-        const res = walk(layer, isFill(layer) ? 'bg' : kind, ctx, false);
+        const res = walk(layer, isFill(layer) ? 'bg' : soft(layer) ? 'shadow' : kind, ctx, false);
         changed ||= res.changed;
         return res.text;
       });
@@ -893,6 +912,12 @@
       out.push({ prop: target, value: convertColor(kind, lit.s, ctx) });
       return out;
     }
+    // a color all the same, if one that needs no converting ("1px solid transparent")
+    const word = parts.find((k) => k.t === 'ident' && /^(?:transparent|currentcolor)$/i.test(k.s));
+    if (word) {
+      out.push({ prop: target, value: word.s });
+      return out;
+    }
     const subs = parts.filter(isSubst);
     const typeOf = (k) => {
       const name = varName(k);
@@ -1035,6 +1060,21 @@
   // Can this value be taken apart (which part is the color, which the image) without knowing
   // what some variable holds? Variables inside a gradient do not count: they are colors there.
   const isClean = (value) => !solid(scan(uncomment(value).trim())).some(isSubst);
+  // The variables such a value leans on, where plain variables are all it leans on: once each
+  // is known to hold a color and nothing else (or nothing a shorthand could lose), the value
+  // can be taken apart after all - "var(--surface, #fff) fixed" is a color and an attachment.
+  // null where something else stands in it (env(), attr(), a variable with no proper name).
+  function leansOn(value) {
+    const names = [];
+    for (const k of solid(scan(uncomment(value).trim()))) {
+      if (!isSubst(k)) continue;
+      const name = varName(k);
+      if (!name || !SAFE_NAME.test(name)) return null;
+      names.push(name);
+    }
+    return names;
+  }
+  const settled = (name, ctx) => !!ctx.varType && (ctx.varType(name) === true || !!(ctx.varShape && ctx.varShape(name)?.plain));
 
   // Takes the @import statements off a stylesheet's text (a stylesheet built from text cannot
   // have any) and says what they were: { body, imports: [{ href, media, layer, supports }] }.
@@ -1103,5 +1143,5 @@
   const shorthandsFor = (longhand) => SHORTHANDS_FOR[longhand] || [];
   const isShorthand = (prop) => prop === 'background' || prop === 'text-decoration' || prop === '-webkit-text-stroke' || prop in BORDER_LIKE || COLOR_LISTS.has(prop);
 
-  D.cssvalue = { PROPS, rewrite, shorthand, variants, verbatim, absolutizeUrls, parseDeclarations, attrSelector, classify, shapeOf, isClean, hasRelativeUrl, urlLevel, takeImports, uncomment, blend, shorthandsFor, isShorthand, soleUrl, scan };
+  D.cssvalue = { PROPS, rewrite, shorthand, variants, verbatim, absolutizeUrls, parseDeclarations, attrSelector, classify, shapeOf, isClean, leansOn, hasRelativeUrl, urlLevel, takeImports, uncomment, blend, shorthandsFor, isShorthand, soleUrl, scan };
 })();
