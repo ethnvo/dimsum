@@ -3,7 +3,9 @@
 // background worker (for images on other origins).
 //
 //   glare - mostly near-white: a product shot on a studio background, a scanned page, a
-//           light-UI screenshot. Gets dimmed, more so the more white it has.
+//           light-UI screenshot. Gets dimmed, more so the more white it has. One that at
+//           full size turns out to be a screenshot (`screen`: flat fills and lines of
+//           lettering, see detail()) is turned dark instead: paper dark, lettering light.
 //   glyph - dark, colorless shapes on transparency: a black logo, an icon, a formula.
 //           Invisible on a dark page, so it gets flipped to light.
 //   none  - photos, colorful art, anything already fine. Never touched.
@@ -129,6 +131,7 @@
   function classify(s, hints) {
     const v = judge(s, hints);
     v.light = s ? +s.meanL.toFixed(2) : 0;
+    if (v.kind === 'glare' && s.screen === true) v.screen = true;
     return v;
   }
   function judge(s, hints) {
@@ -235,5 +238,97 @@
     return `url("data:image/svg+xml,${encodeURIComponent(svg)}#f")`;
   }
 
-  D.imagestats = { measure, classify, fit, lighten, recolorSvg, dimFilter, liftFilter, SIDE };
+  // ---- screenshots -----------------------------------------------------------------------------
+  // A thumbnail cannot tell a screenshot of a light app from a product on a white backdrop:
+  // both are mostly white. Full-size pixels can. A screenshot is flat fills with lines of
+  // lettering on them; a photo is shading and grain. So a picture found glaring gets a second
+  // look, at three strips of it in the size it was made in.
+
+  // The strips of a w*h picture to look at, as [x, y, width, height]: the full width (lettering
+  // may sit at either side), around 1/6, 1/2 and 5/6 of the height. None for a small picture.
+  const BAND_PIXELS = 800000;
+  function bands(w, h) {
+    if (!(w >= 160 && h >= 120) || w > BAND_PIXELS / 8) return [];
+    const bh = Math.max(8, Math.min(Math.floor(h / 3), Math.round(Math.max(240, w * 0.35)), Math.floor(BAND_PIXELS / w)));
+    return [1 / 6, 1 / 2, 5 / 6].map((f) => [0, Math.max(0, Math.min(h - bh, Math.round(h * f - bh / 2))), w, bh]);
+  }
+
+  // What one strip is made of. Every pixel is compared with its neighbors to the left and above:
+  //   weak   - the share that differ a little: shading, grain, the fringe of a letter
+  //   strong - the share that differ a lot: the edge of a letter, of a line, of a shape
+  // and every row is asked how many edges it crosses. Rows through a line of lettering cross
+  // many, and such rows come in runs no taller than lettering is:
+  //   lines    - the number of such runs
+  //   textRows - the share of rows in them
+  //   tallRows - the share of rows in runs too tall to be lettering (ink all the way down)
+  function detail(data, w, h) {
+    const L = new Float32Array(w * h);
+    for (let i = 0, p = 0; p < w * h; i += 4, p++) L[p] = (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255;
+    let weak = 0, strong = 0, n = 0;
+    const busy = new Uint8Array(h);
+    for (let y = 1; y < h; y++) {
+      let edges = 0;
+      let inEdge = false;
+      for (let x = 2; x < w; x++) {
+        const p = y * w + x;
+        const d = Math.max(Math.abs(L[p] - L[p - 1]), Math.abs(L[p] - L[p - w]));
+        n++;
+        if (d > 0.12) strong++;
+        else if (d > 0.012) weak++;
+        const e = Math.abs(L[p] - L[p - 2]) > 0.15;
+        if (e && !inEdge) edges++;
+        inEdge = e;
+      }
+      busy[y] = edges >= 6 ? 1 : 0;
+    }
+    const tallest = Math.max(24, w * 0.07); // as tall as a line of lettering gets, headlines included
+    let lines = 0, textRows = 0, tallRows = 0;
+    for (let y = 0; y < h; y++) {
+      if (!busy[y]) continue;
+      let end = y;
+      while (end < h && busy[end]) end++;
+      const run = end - y;
+      if (run > tallest) tallRows += run;
+      else if (run >= 4) {
+        lines++;
+        textRows += run;
+      }
+      y = end;
+    }
+    return { weak: n ? weak / n : 0, strong: n ? strong / n : 0, lines, textRows: h ? textRows / h : 0, tallRows: h ? tallRows / h : 0 };
+  }
+
+  // Do these strips come from a screenshot (or anything made the same way: a document, a
+  // table, a chart)? Little shading, and no more of it than the fringes of the letters
+  // account for; lines of lettering, a few of them and covering a fair share of the rows;
+  // hardly any ink that runs on from top to bottom.
+  function screenlike(details) {
+    if (!details || !details.length) return false;
+    const mean = (k) => details.reduce((sum, d) => sum + d[k], 0) / details.length;
+    const weak = mean('weak');
+    return weak <= 0.25 && weak <= 4 * mean('strong') + 0.02 && mean('tallRows') <= 0.1 && mean('textRows') >= 0.1 && details.reduce((sum, d) => sum + d.lines, 0) >= 3;
+  }
+
+  // The filter that turns a light screenshot dark: what has no color in it is flipped - white
+  // comes out as `surface`, black as `ink`, grays in between - and what has color is kept. So
+  // is anything without color that color closes in on (white lettering in a blue bubble: the
+  // colored area is grown and shrunk again by a few pixels, which fills in the letters without
+  // moving the bubble's edge).
+  //   d = (R-G, G-B, B-R), negatives cut off: its channels add up to max(R,G,B) - min(R,G,B)
+  //   u = how colorful, as an opacity; `keep` = the picture at that opacity, laid over the flip
+  function flipFilter(surface, ink) {
+    const funcs = ['R', 'G', 'B'].map((c, i) => `<feFunc${c} type="linear" slope="${+((surface[i] - ink[i]) / 255).toFixed(2)}" intercept="${+(ink[i] / 255).toFixed(2)}"/>`).join('');
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg"><filter id="f" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">' +
+      '<feColorMatrix in="SourceGraphic" type="matrix" values="1 -1 0 0 0  0 1 -1 0 0  -1 0 1 0 0  0 0 0 1 0" result="d"/>' +
+      '<feColorMatrix in="d" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  4 4 4 0 -0.25" result="u"/>' +
+      '<feMorphology in="u" operator="dilate" radius="3" result="grown"/><feMorphology in="grown" operator="erode" radius="3" result="closed"/>' +
+      '<feComposite in="SourceGraphic" in2="closed" operator="in" result="keep"/>' +
+      `<feComponentTransfer in="SourceGraphic" result="flipped">${funcs}</feComponentTransfer>` +
+      '<feMerge><feMergeNode in="flipped"/><feMergeNode in="keep"/></feMerge>' +
+      '</filter></svg>';
+    return `url("data:image/svg+xml,${encodeURIComponent(svg)}#f")`;
+  }
+
+  D.imagestats = { measure, classify, fit, lighten, recolorSvg, dimFilter, liftFilter, flipFilter, bands, detail, screenlike, SIDE };
 })();

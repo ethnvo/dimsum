@@ -12,8 +12,10 @@ Dark mode for Chrome that knows when to stay out of the way.
   and shadows stay subtle. Photos and video are never touched by this.
 - **Bright images are tamed.** A product shot on a white background, a scanned page, a
   screenshot of a light app: the white is dimmed, more the whiter the picture is, while the
-  colors in it are left alone (a green rug on white keeps its green). Ordinary photos are
-  not touched. Dark logos and line drawings on transparent backgrounds are flipped to light
+  colors in it are left alone (a green rug on white keeps its green). A screenshot of a
+  light app, a document or a table is not just dimmed but turned dark: its paper becomes
+  the dark surface, its lettering light, and what is in color (a blue chat bubble and the
+  white words in it) stays as it was. Ordinary photos are not touched. Dark logos and line drawings on transparent backgrounds are flipped to light
   so they don't vanish; a logo with a mark in color next to black lettering keeps its
   colors and has only the lettering made light; diagrams and dark products with nothing
   behind them get a light backing instead, so their black lettering stays readable. This
@@ -99,6 +101,12 @@ converted or not, so a twin can never outrank a rule the original lost to.)
   report. The worker therefore reads the CSP headers each page arrives with (it observes
   them; it cannot change requests), and where `data:` is not allowed, or not known to be,
   plain `brightness()` is used instead.
+- A thumbnail cannot tell a screenshot from a product on a white backdrop: both are mostly
+  white. A picture found glaring therefore gets a second look, at three strips of it in the
+  size it was made in. Flat fills with lines of lettering on them make a screenshot; shading
+  and grain (a photo, a scan) or ink from top to bottom (a comic) do not, and those are
+  dimmed as before. Turning one dark needs the same kind of SVG filter as dimming does, so
+  where a page forbids `data:` images a screenshot is dimmed too.
 - Stylesheets and images on other origins are fetched by the background worker, without
   cookies. Stylesheets are read as text. Images come back as a handful of statistics; the one
   exception is a dark icon used as a CSS background, which comes back as a recolored

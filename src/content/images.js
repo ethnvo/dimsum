@@ -5,6 +5,9 @@
 // A picture with a glaring white background has its whites and grays taken down and its
 // colors left alone (imagestats.dimFilter); where the page's Content-Security-Policy does not
 // allow that filter, or text sits on the picture, plain brightness() is used instead.
+// A glaring picture that turns out to be a screenshot of a light app (or a document, a table)
+// is turned dark instead of dimmed: paper dark, lettering light, colors kept
+// (imagestats.flipFilter) - under the same two conditions.
 // Works the same whether we darkened the page or the site was dark already.
 (() => {
   const D = (globalThis.Dimsum ||= {});
@@ -21,12 +24,14 @@
   let active = false;
   let strength = 0.28;
   let textLightness = 0.93; // the lightest that text we converted comes out (the theme's text setting)
+  let surfaceLightness = 0.205; // what white backgrounds become (the theme's background setting)
   let svgOk; // may the color-keeping svg filter be used on this page? undefined: not known yet
   let asked = false;
   const levels = new Map(); // white level (percent) -> the rule defining its filter
   let sheet = null;
   let io = null;
   let pen = null;
+  let closePen = null;
   const verdicts = new Map(); // image url -> verdict or Promise of one
   const applied = new Map(); // selector -> rule text
   const shown = new WeakSet(); // images that have been near the viewport
@@ -42,6 +47,19 @@
 
   function ruleFor(sel, verdict, underText) {
     if (verdict.kind === 'glare') {
+      // a screenshot: white becomes the page's dark surface, black the color of text
+      if (verdict.screen && svgOk && !underText) {
+        if (!levels.has('flip')) {
+          const def = `:root{--dimsum-flip:${imagestats.flipFilter(D.color.fromOklch(surfaceLightness, 0, 0), D.color.fromOklch(textLightness, 0, 0))}}`;
+          levels.set('flip', def);
+          try {
+            sheet.insertRule(def, sheet.cssRules.length);
+          } catch {
+            /* the sheet is rebuilt from `levels` sooner or later */
+          }
+        }
+        return `${sel}{filter:var(--dimsum-flip) !important}`;
+      }
       // a fully white image is dimmed the most, a half-white one about 3/4 of that
       const share = 0.5 + 0.5 * verdict.amount;
       if (svgOk && !underText) {
@@ -255,10 +273,33 @@
     }
   }
 
+  // A second look at a glaring picture, at full size: is it a screenshot? (see imagestats.detail)
+  function looksLikeScreen(source, w0, h0) {
+    try {
+      const details = [];
+      for (const [sx, sy, sw, sh] of imagestats.bands(w0, h0)) {
+        closePen ||= new OffscreenCanvas(sw, sh).getContext('2d', { willReadFrequently: true });
+        closePen.canvas.width = sw;
+        closePen.canvas.height = sh;
+        closePen.drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh);
+        details.push(imagestats.detail(closePen.getImageData(0, 0, sw, sh).data, sw, sh));
+      }
+      return imagestats.screenlike(details);
+    } catch {
+      closePen = null;
+      return false;
+    }
+  }
+
   // The page can read pixels of its own images; for the rest the worker fetches and measures.
   function analyze(img, url) {
     try {
-      return imagestats.classify(measureHere(img, img.naturalWidth || img.width, img.naturalHeight || img.height), hintsFor(url));
+      const w = img.naturalWidth || img.width;
+      const h = img.naturalHeight || img.height;
+      const stats = measureHere(img, w, h);
+      const hints = hintsFor(url);
+      if (!hints.drawing && imagestats.classify(stats, hints).kind === 'glare') stats.screen = looksLikeScreen(img, w, h);
+      return imagestats.classify(stats, hints);
     } catch {
       if (!/^https?:/i.test(url)) return NONE;
       return D.bridge.analyze(url).then((r) => {
@@ -428,11 +469,13 @@
     scopes.all().forEach(scan);
   }
 
-  // on: whether images should be handled right now. strength: 0..1. text: the theme's text lightness.
-  function configure(on, nextStrength, text = 0.93) {
-    const changed = nextStrength !== strength || text !== textLightness;
+  // on: whether images should be handled right now. strength: 0..1. text, surface: the theme's
+  // text and background lightness.
+  function configure(on, nextStrength, text = 0.93, surface = 0.205) {
+    const changed = nextStrength !== strength || text !== textLightness || surface !== surfaceLightness;
     strength = nextStrength;
     textLightness = text;
+    surfaceLightness = surface;
     if (on && !active) start();
     else if (!on && active) stop();
     else if (on && changed) reset();
