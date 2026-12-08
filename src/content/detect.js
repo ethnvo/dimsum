@@ -418,6 +418,80 @@
     return out;
   }
 
+  // ---- the page under a popup -------------------------------------------------------------------
+  // Does this element float in front of the page: in the top layer (a modal dialog, an open
+  // popover), or fixed to the window, itself or by something it sits in? (A sheet pinned
+  // *behind* the page is the page's own backdrop, not a popup.)
+  function floats(el, memo) {
+    if (!el || el === document.body || el === document.documentElement) return false;
+    let f = memo.get(el);
+    if (f !== undefined) return f;
+    f = false;
+    try {
+      f = el.matches(':modal, :popover-open');
+    } catch {
+      /* a browser that does not know one of these */
+    }
+    if (!f && el.offsetParent === null) {
+      const cs = getComputedStyle(el);
+      f = cs.position === 'fixed' && layerOf(cs) >= 0 && cs.display !== 'none';
+    }
+    if (!f) f = floats(above(el), memo);
+    memo.set(el, f);
+    return f;
+  }
+
+  // The window once more, from the page's boxes alone, leaving out everything that floats in
+  // front. True when something does float there and the page beneath it is light. An app that
+  // lives in one fixed sheet has no page beneath it: nothing is said about that one.
+  function lightUnderPopups(w, h, behind, fallback, memo, proof) {
+    const boxes = bigBoxes();
+    const floating = new Map();
+    const clips = new Map();
+    let dark = 0;
+    let known = 0;
+    let covered = 0; // points with something floating over them
+    let beneath = 0; // points where the page has a box of its own
+    const lights = [];
+    for (const fx of [0.12, 0.37, 0.63, 0.88]) {
+      for (const fy of [0.1, 0.35, 0.6, 0.85]) {
+        const x = w * fx;
+        const y = h * fy;
+        const stack = [];
+        let over = false;
+        for (let i = boxes.length - 1; i >= 0; i--) {
+          const box = boxes[i];
+          const r = box.r;
+          if (x < r.left || x >= r.right || y < r.top || y >= r.bottom) continue;
+          if (box.shown === undefined) {
+            box.shown = box.el.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+            box.clip = box.shown ? clipOf(above(box.el), clips) : null;
+          }
+          if (!box.shown) continue;
+          if (floats(box.el, floating)) {
+            over = true;
+            continue;
+          }
+          const c = box.clip;
+          if (c && (x < c[0] || y < c[1] || x >= c[2] || y >= c[3])) continue;
+          stack.push(box.el);
+        }
+        if (over) covered++;
+        if (stack.length) beneath++;
+        const note = { el: null };
+        let L = backgroundUnder(stack, behind, memo, note);
+        if (L === null) continue;
+        if (L === undefined) L = fallback;
+        known++;
+        if (sideOf(L, note.el) < 0) dark++;
+        else if (note.el) lights.push(note.el);
+      }
+    }
+    if (covered < 4 || beneath < 4 || !known || dark / known >= DARK_SHARE) return false;
+    for (const el of lights) proof.add(el);
+    return true;
+  }
+
   const describe = (el) => (el ? `${el.localName}${el.id ? `#${el.id}` : ''}${typeof el.className === 'string' && el.className ? `.${el.className.trim().split(/\s+/).slice(0, 2).join('.')}` : ''}`.slice(0, 60) : '-');
 
   // Only elements that actually show text tell us anything about the text color.
@@ -528,6 +602,11 @@
       const need = sticky === true ? STICKY_SHARE : DARK_SHARE;
       if (verdict === 'dark' && rest && rest.known && (viewShare + (rest.dark / rest.known) * rest.screens) / (1 + rest.screens) < need) verdict = 'light';
     }
+    // A popup is not the page. A photo enlarged over a dimmed page, a dialog, a full-window
+    // viewer: the window is dark for as long as it is open, and the light page is still there
+    // underneath. While we are darkening a page, a dark window is therefore asked once more,
+    // without whatever floats in front of it.
+    if (verdict === 'dark' && sticky === true && window === window.top && body && w >= 40 && h >= 40 && lightUnderPopups(w, h, behind, fallback, memo, proof)) verdict = 'light';
     // a spread of at most 32 of them, kept weakly: they are only ever asked "still there?"
     const all = [...proof];
     const stride = Math.ceil(all.length / 32) || 1;
