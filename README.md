@@ -66,7 +66,13 @@ converted or not, so a twin can never outrank a rule the original lost to.)
   Tailwind assembles its gradients from, a whole `border` or `background` kept in one
   variable, and the `var(--light, A) var(--dark, B)` pairs that lightningcss writes for
   `light-dark()`. What a variable falls back on (`--bg: var(--bg-override, #fff)`) counts
-  as something it can hold; an override nobody defines counts for nothing.
+  as something it can hold; an override nobody defines counts for nothing. A whole
+  background that leans on another variable (`--panel: var(--surface, #fff) fixed`, which
+  is how Jira paints its main panel) is taken apart once that variable is known to be a color.
+- A dark color you can see through is not a dark thing: over a white page, black at 14% is
+  a light gray line and navy at 6% a faint tint (Jira draws every border, hover and board
+  column that way). Such edges and faint backgrounds are lifted the way text is, alpha
+  kept; a scrim (dark at 30% and up), a solid dark edge and any shadow with a blur stay dark.
 - A shadow with no blur and a spread wider than any box (`box-shadow: 0 0 0 100vmax #fff`,
   the trick that carries a block's background to the edges of the window) is converted as
   the surface it is, not as an edge.

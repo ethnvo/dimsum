@@ -182,3 +182,22 @@ test('formats opaque and translucent colors the way CSS serializes them', () => 
   assert.equal(color.format([1.4, 2.6, 3, 1]), 'rgb(1, 3, 3)');
   assert.equal(color.format([1, 2, 3, 0.25]), 'rgba(1, 2, 3, 0.25)');
 });
+
+// Atlassian's border token is black at 14%, its hover tint navy at 6%: light gray over white.
+test('a dark color you can see through is lifted instead of left to vanish', () => {
+  const edge = color.transform('border', [11, 18, 14, 0.14], theme);
+  assert.equal(edge[3], 0.14);
+  assert.ok(lum(edge) > 0.5, `edge ${edge}`);
+  const tint = color.transform('bg', [5, 21, 36, 0.06], theme);
+  assert.equal(tint[3], 0.06);
+  assert.ok(lum(tint) > 0.5, `tint ${tint}`);
+});
+
+test('a scrim, a solid dark edge and anything in a shadow stay dark', () => {
+  assert.deepEqual(color.transform('bg', [0, 0, 0, 0.5], theme), [0, 0, 0, 0.5]);
+  assert.deepEqual(tx('border', '#000000'), hex('#000000'));
+  assert.deepEqual(color.transform('bg', [0, 0, 0, 0], theme), [0, 0, 0, 0]);
+  for (const kind of ['shadow', 'glow']) assert.deepEqual(color.transform(kind, [0, 0, 0, 0.1], theme), [0, 0, 0, 0.1]);
+  assert.equal(color.format(tx('shadow', '#ffffff')), 'rgb(42, 42, 42)');
+  assert.equal(color.format(tx('glow', '#ffffff')), 'rgb(23, 23, 23)');
+});

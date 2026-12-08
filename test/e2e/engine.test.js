@@ -479,3 +479,41 @@ test('a property registered late makes only the rules that mention it be written
   assert.ok(after.written - before.written <= 10, `${after.written - before.written} rules written again because one property was registered`);
   await page.close();
 });
+
+// Jira. Its tokens draw every border, hover and board column in dark colors you can see
+// through, and its main panel is painted from an inline style that reads a variable holding
+// a whole background - "var(--ds-surface, #FFFFFF) fixed" - defined by a stylesheet that a
+// script adds later.
+test('a whole background kept in a variable that leans on a color variable is converted, wherever and whenever it is defined', async () => {
+  const page = await converted('sheer', 'sheer.html');
+  await untilColor(page, '#late', 'background-color', SURFACE, { message: 'the panel whose variable was there from the start' });
+  await page.waitForFunction(() => document.documentElement.dataset.defined === '1');
+  await untilColor(page, '#main', 'background-color', SURFACE, { message: 'the panel whose variable was defined later' });
+  await page.close();
+});
+
+test('dark edges and tints you can see through are lifted; scrims and real shadows stay dark; a transparent border stays transparent', async () => {
+  const page = await converted('sheer2', 'sheer.html');
+  const alpha = (c) => rgb(c)[3] ?? 1;
+  for (const [id, prop] of [['#card', 'border-top-color'], ['#lit', 'border-top-color'], ['#column', 'background-color']]) {
+    const c = await untilColor(page, id, prop, (v) => v && luminance(v) > 0.4, { message: `${id}: ${prop} to be lifted` });
+    assert.ok(alpha(c) < 0.2, `${id} keeps its alpha: ${c}`);
+  }
+  assert.equal(await colorOf(page, '#card', 'border-top-color'), await colorOf(page, '#lit', 'border-top-color'), 'the same from a token as spelled out');
+  // (the color a shadow came out with, as the browser paints it)
+  const shadowOf = (id) => page.evaluate((sel) => {
+    const pen = new OffscreenCanvas(1, 1).getContext('2d');
+    pen.fillStyle = /^[a-z]+\([^)]*\)/.exec(getComputedStyle(document.querySelector(sel)).boxShadow)[0];
+    pen.fillRect(0, 0, 1, 1);
+    const d = pen.getImageData(0, 0, 1, 1).data;
+    return `rgba(${d[0]}, ${d[1]}, ${d[2]}, ${+(d[3] / 255).toFixed(2)})`;
+  }, id);
+  const ring = await shadowOf('#ring');
+  assert.ok(luminance(ring) > 0.4, `a ring drawn with a shadow is an edge: ${ring}`);
+  const drop = await shadowOf('#drop');
+  assert.ok(luminance(drop) < 0.02, `a shadow that spreads stays dark: ${drop}`);
+  const scrim = await colorOf(page, '#scrim', 'background-color');
+  assert.ok(luminance(scrim) < 0.02, `a scrim stays dark: ${scrim}`);
+  assert.equal(alpha(await colorOf(page, '#tab', 'border-top-color')), 0, 'the border nobody is meant to see');
+  await page.close();
+});

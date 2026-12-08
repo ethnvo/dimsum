@@ -141,7 +141,7 @@
   function noteDef(name, value) {
     let info = classMemo.get(value);
     if (info === undefined) {
-      info = { shape: cssvalue.shapeOf(value), relurl: value.includes('(') ? cssvalue.urlLevel(value) : 0, refs: null, hard: false, fallback: null };
+      info = { shape: cssvalue.shapeOf(value), relurl: value.includes('(') ? cssvalue.urlLevel(value) : 0, refs: null, hard: false, leans: null, fallback: null };
       // --a: var(--b, something): where --b does not exist, --a holds the something
       if (typeof info.shape === 'object') {
         const v = cssvalue.uncomment(value).trim();
@@ -149,7 +149,13 @@
         if (comma > 0) info.fallback = v.slice(comma + 1, v.lastIndexOf(')'));
       }
       if (info.shape === 'compound') {
-        info.hard = !cssvalue.isClean(value); // which part is the color cannot be told without knowing a variable
+        // which part is the color cannot be told without knowing a variable - for good where
+        // it is not plain variables that stand in the way, otherwise until those are known
+        // (`leans`, see varShape)
+        if (!cssvalue.isClean(value)) {
+          info.leans = cssvalue.leansOn(value);
+          info.hard = !info.leans;
+        }
         if (value.includes('var(')) info.refs = [...new Set([...value.matchAll(/var\(\s*(--[^\s,)]+)/g)].map((m) => m[1]))];
       }
       if (classMemo.size > 20000) classMemo.clear();
@@ -158,7 +164,7 @@
     let r = registry.get(name);
     let news = false; // learned something about what this variable holds
     if (!r) {
-      registry.set(name, (r = { color: false, other: false, image: false, compound: false, hard: false, relurl: 0, aliases: null, refs: null }));
+      registry.set(name, (r = { color: false, other: false, image: false, compound: false, hard: false, leans: null, relurl: 0, aliases: null, refs: null }));
       news = true;
     }
     const mention = (other) => {
@@ -181,6 +187,7 @@
       if (shape === 'compound') {
         if (!r.compound) news = r.compound = true;
         if (info.hard && !r.hard) news = r.hard = true;
+        if (info.leans) for (const n of info.leans) if (!r.leans || !r.leans.has(n)) news = !!(r.leans ||= new Set()).add(n);
       }
     }
     if (info.relurl > r.relurl) {
@@ -238,6 +245,15 @@
     const r = registry.get(name);
     if (!r) return undefined;
     const out = { color: r.color, image: r.image, compound: r.compound, hard: r.hard, relurl: r.relurl, open: false, plain: false };
+    // (a compound that leans on variables can be taken apart once each of them is known to
+    // hold a color and nothing else, or only things no shorthand could lose)
+    if (!out.hard && r.leans) {
+      for (const n of r.leans) {
+        if (varType(n) === true) continue;
+        const s = depth < 6 ? varShape(n, depth + 1) : undefined;
+        if (!s || !s.plain) out.hard = true;
+      }
+    }
     // a relative url, or something never seen, may hide in anything the value mentions
     if (r.refs) {
       for (const ref of r.refs) {

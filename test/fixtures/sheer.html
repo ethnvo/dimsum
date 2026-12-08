@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>see-through darks, and a whole background kept in a variable</title>
+<!-- What Jira does: tokens for everything; borders, hovers and columns drawn in dark colors
+     you can see through; the page's main panel painted from an inline style that reads a
+     variable holding a whole background ("white, fixed") - defined by a stylesheet a script
+     adds after the panel is there. -->
+<style>
+  html { --ds-surface: #FFFFFF; --ds-text: #292A2E; --ds-border: #0B120E24; --ds-tint: #0515240F; --ds-blanket: #050C1F75; --w: 1px; }
+  body { margin: 0; background: var(--ds-surface, #fff); color: var(--ds-text, #292a2e); font: 16px/1.4 sans-serif; }
+  #main, #late { padding: 20px; }
+  #card { border: 1px solid var(--ds-border, #0B120E24); padding: 10px; }
+  #lit { border: 1px solid rgba(11, 18, 14, 0.14); padding: 10px; }
+  #ring { box-shadow: 0 0 0 1px var(--ds-border); padding: 10px; }
+  #drop { box-shadow: 0 2px 6px var(--ds-border); padding: 10px; }
+  #column { background-color: var(--ds-tint, #0515240F); padding: 10px; }
+  #scrim { background-color: var(--ds-blanket); padding: 10px; }
+  #tab { border: var(--w, 1px) solid transparent; padding: 10px; }
+</style>
+<div id="main" style="background: var(--project-surface);">
+  <p>Main panel, painted from an inline style.</p>
+  <div id="card">card with a see-through border, from a token</div>
+  <div id="lit">the same border, spelled out</div>
+  <div id="ring">a ring drawn with a shadow</div>
+  <div id="drop">a real shadow</div>
+  <div id="column">a faint column</div>
+  <div id="scrim">a scrim</div>
+  <div id="tab">a tab with a border nobody is meant to see</div>
+</div>
+<div id="late" style="background: var(--project-surface-2);">Another panel, whose variable is there from the start.</div>
+<style>:root { --project-surface-2: var(--ds-surface, #FFFFFF) fixed; }</style>
+<script>
+  setTimeout(() => {
+    const s = document.createElement('style');
+    s.textContent = ':root { --project-surface: var(--ds-surface, #FFFFFF) fixed; --project-blend: darken; }';
+    document.head.appendChild(s);
+    document.documentElement.dataset.defined = '1';
+  }, 600);
+</script>
