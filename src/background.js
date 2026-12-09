@@ -69,6 +69,23 @@ async function looksLikeScreen(blob) {
   }
 }
 
+// And at a flat dark shape: has it the grain of a photo (see imagestats.shaded)?
+async function looksShaded(blob) {
+  let bmp;
+  try {
+    bmp = await createImageBitmap(blob);
+    const size = imagestats.closeUp(bmp.width, bmp.height);
+    if (!size) return false;
+    const pen = new OffscreenCanvas(size[0], size[1]).getContext('2d', { willReadFrequently: true });
+    pen.drawImage(bmp, 0, 0, size[0], size[1]);
+    return imagestats.shaded(pen.getImageData(0, 0, size[0], size[1]).data, size[0], size[1]);
+  } catch {
+    return false;
+  } finally {
+    bmp?.close();
+  }
+}
+
 // Measures an image the page itself is not allowed to read: what goes back is a handful of
 // statistics, or for svg the markup of the (cookie-less, publicly fetchable) file.
 async function analyzeImage(url) {
@@ -86,7 +103,10 @@ async function analyzeImage(url) {
     result = { stats: thumbnailStats(bmp) };
     bmp.close();
     // a glaring picture gets a second look at full size: is it a screenshot?
-    if (imagestats.classify(result.stats).kind === 'glare') result.stats.screen = await looksLikeScreen(blob);
+    const first = imagestats.classify(result.stats).kind;
+    if (first === 'glare') result.stats.screen = await looksLikeScreen(blob);
+    // and a flat dark shape with nothing behind it: a logo, or a black thing out of a photo?
+    if (first === 'glyph') result.stats.shaded = await looksShaded(blob);
   }
   if (imageCache.size >= 3000) imageCache.delete(imageCache.keys().next().value);
   imageCache.set(url, result);

@@ -291,6 +291,22 @@
     }
   }
 
+  // And one at a flat dark shape: has it the grain of a photo (see imagestats.shaded)?
+  function looksShaded(source, w0, h0) {
+    const size = imagestats.closeUp(w0, h0);
+    if (!size) return false;
+    try {
+      closePen ||= new OffscreenCanvas(size[0], size[1]).getContext('2d', { willReadFrequently: true });
+      closePen.canvas.width = size[0];
+      closePen.canvas.height = size[1];
+      closePen.drawImage(source, 0, 0, size[0], size[1]);
+      return imagestats.shaded(closePen.getImageData(0, 0, size[0], size[1]).data, size[0], size[1]);
+    } catch {
+      closePen = null;
+      return false;
+    }
+  }
+
   // The page can read pixels of its own images; for the rest the worker fetches and measures.
   function analyze(img, url) {
     try {
@@ -298,7 +314,9 @@
       const h = img.naturalHeight || img.height;
       const stats = measureHere(img, w, h);
       const hints = hintsFor(url);
-      if (!hints.drawing && imagestats.classify(stats, hints).kind === 'glare') stats.screen = looksLikeScreen(img, w, h);
+      const first = hints.drawing ? null : imagestats.classify(stats, hints).kind;
+      if (first === 'glare') stats.screen = looksLikeScreen(img, w, h);
+      if (first === 'glyph') stats.shaded = looksShaded(img, w, h);
       return imagestats.classify(stats, hints);
     } catch {
       if (!/^https?:/i.test(url)) return NONE;

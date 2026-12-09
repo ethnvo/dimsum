@@ -135,6 +135,15 @@ test('a black product cut out of its photo gets paper as well - it is not flippe
   await page.close();
 });
 
+test('so does one in flat black (a black t-shirt): the grain of a photo tells it from a logo', async () => {
+  const page = await open('imgcutoutflat', 'images.html');
+  for (const sel of ['#cutout-flat', '#cutout-flat-xo']) {
+    await untilColor(page, sel, 'background-color', (c) => c && c !== 'rgba(0, 0, 0, 0)', { message: `${sel} to get a backing` });
+    assert.equal(await style(page, sel, 'filter'), 'none');
+  }
+  await page.close();
+});
+
 test('on a site that is already dark, a diagram gets paper where it sits on the dark page, not where the site gave it a white card', async () => {
   const page = await open('imgpaper-dark', 'dark-images.html');
   await untilColor(page, '#diagram-dark', 'background-color', (c) => c && c !== 'rgba(0, 0, 0, 0)', { message: 'the diagram on the dark page to get a backing' });

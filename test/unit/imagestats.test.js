@@ -393,3 +393,39 @@ test('the filter that turns a light screenshot dark is a self-contained svg filt
   assert.match(svg, /slope="-0\.82" intercept="0\.91"/);
   assert.notEqual(f, imagestats.flipFilter([0, 0, 0], [232, 232, 232]));
 });
+
+// ---- a flat black shape with nothing behind it: a logo, or a black thing cut out of its photo? ----
+
+const tee = (x, y, w, h) => box(x, y, w * 0.2, h * 0.15, w * 0.8, h * 0.9);
+
+test('a second look is taken at pictures big enough to be one, at a size that keeps their grain', () => {
+  assert.deepEqual(imagestats.closeUp(1200, 1200), [512, 512]);
+  assert.deepEqual(imagestats.closeUp(300, 200), [300, 200]);
+  assert.deepEqual(imagestats.closeUp(2000, 500), [512, 128]);
+  assert.equal(imagestats.closeUp(96, 48), null);
+  assert.equal(imagestats.closeUp(40, 400), null);
+});
+
+test('a photo of a black thing has grain all over it; a logo in flat ink has none', () => {
+  const photo = bitmap(300, 300, (x, y) => (tee(x, y, 300, 300) ? [28 + (noise(x, y) >> 3), 28 + (noise(x, y) >> 3), 30, 255] : [0, 0, 0, 0]));
+  assert.equal(imagestats.shaded(...photo), true);
+  const logo = bitmap(300, 300, (x, y) => (tee(x, y, 300, 300) ? [12, 12, 12, 255] : [0, 0, 0, 0]));
+  assert.equal(imagestats.shaded(...logo), false);
+  // saved lossy, a logo has a speck here and there
+  const lossy = bitmap(300, 300, (x, y) => (tee(x, y, 300, 300) ? [12 + (noise(x, y) === 7 ? 2 : 0), 12, 12, 255] : [0, 0, 0, 0]));
+  assert.equal(imagestats.shaded(...lossy), false);
+  // two flat inks side by side are still flat
+  const twoTone = bitmap(300, 300, (x, y) => (tee(x, y, 300, 300) ? (x < 150 ? [12, 12, 12, 255] : [60, 60, 60, 255]) : [0, 0, 0, 0]));
+  assert.equal(imagestats.shaded(...twoTone), false);
+  // too little of it solid to tell
+  assert.equal(imagestats.shaded(...bitmap(100, 100, (x, y) => (box(x, y, 0, 0, 5, 5) ? [noise(x, y), 0, 0, 255] : [0, 0, 0, 0]))), false);
+});
+
+test('a flat black cut-out with grain is a thing (paper), without it a logo (flipped)', () => {
+  const stats = imagestats.measure(...bitmap(64, 64, (x, y) => (tee(x, y, 64, 64) ? [28, 28, 30, 255] : [0, 0, 0, 0])));
+  assert.equal(imagestats.classify(stats).kind, 'glyph');
+  assert.equal(imagestats.classify({ ...stats, shaded: false }).kind, 'glyph');
+  const thing = imagestats.classify({ ...stats, shaded: true });
+  assert.equal(thing.kind, 'paper');
+  assert.equal(thing.why, 'dark');
+});

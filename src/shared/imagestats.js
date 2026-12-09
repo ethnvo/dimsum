@@ -152,7 +152,9 @@
       if (s.blackFrac >= 0.2 && s.blackThin >= 0.6 && s.vividFrac >= 0.05 && s.paleFrac <= 0.02 && s.flat >= 0.75) return { kind: 'lift', amount: +s.blackFrac.toFixed(2) };
       // dark ink without much color to it: flipped, it reads as the same thing in light ink
       // (a dark red or navy shape would come out pink or sky blue)
-      if (s.darkFrac >= 0.6 && s.meanL < 0.4 && s.meanC <= 0.08 && (lines || oneTone)) return { kind: 'glyph', amount: 1 };
+      // (one flat tone is also what a black t-shirt cut out of its photo comes down to at this
+      // size: `shaded`, from a look at it up close, tells the photo from the logo - see shaded())
+      if (s.darkFrac >= 0.6 && s.meanL < 0.4 && s.meanC <= 0.08 && (lines || (oneTone && s.shaded !== true))) return { kind: 'glyph', amount: 1 };
       // black lines with gray or white fills and no color flip cleanly, white boxes and all
       if (lines && s.meanC <= 0.025 && s.darkFrac >= 0.2) return { kind: 'glyph', amount: 1 };
       // a drawing in colors, with black lettering or lines (which, reduced to a thumbnail, is
@@ -309,6 +311,35 @@
     return weak <= 0.25 && weak <= 4 * mean('strong') + 0.02 && mean('tallRows') <= 0.1 && mean('textRows') >= 0.1 && details.reduce((sum, d) => sum + d.lines, 0) >= 3;
   }
 
+  // ---- a flat dark shape with nothing behind it: drawn, or cut out of a photo? ------------------
+  //
+  // A thumbnail cannot tell: a black t-shirt and a black logo are both one flat tone there. Up
+  // close a photo has grain and shading all over - hardly two neighboring pixels are the same -
+  // where ink that was drawn is the same from edge to edge (but for a speck here and there if it
+  // was saved lossy).
+
+  // The size to look at a w*h picture at, or null where it is too small to be a photo of a thing.
+  function closeUp(w, h) {
+    if (!(w >= 96 && h >= 96)) return null;
+    const k = Math.min(1, 512 / Math.max(w, h));
+    return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
+  }
+  // Is the solid part of this bitmap a photo? The share of pixels that differ from the one to
+  // their left or the one above, among those where all three are solid.
+  function shaded(data, w, h) {
+    let n = 0, differ = 0;
+    const row = w * 4;
+    for (let y = 1; y < h; y++) {
+      for (let x = 1; x < w; x++) {
+        const i = (y * w + x) * 4;
+        if (data[i + 3] < 250 || data[i - 1] < 250 || data[i - row + 3] < 250) continue;
+        n++;
+        if (data[i] !== data[i - 4] || data[i + 1] !== data[i - 3] || data[i + 2] !== data[i - 2] || data[i] !== data[i - row] || data[i + 1] !== data[i - row + 1] || data[i + 2] !== data[i - row + 2]) differ++;
+      }
+    }
+    return n >= 400 && differ / n >= 0.1;
+  }
+
   // The filter that turns a light screenshot dark: what has no color in it is flipped - white
   // comes out as `surface`, black as `ink`, grays in between - and what has color is kept. So
   // is anything without color that color closes in on (white lettering in a blue bubble: the
@@ -330,5 +361,5 @@
     return `url("data:image/svg+xml,${encodeURIComponent(svg)}#f")`;
   }
 
-  D.imagestats = { measure, classify, fit, lighten, recolorSvg, dimFilter, liftFilter, flipFilter, bands, detail, screenlike, SIDE };
+  D.imagestats = { measure, classify, fit, lighten, recolorSvg, dimFilter, liftFilter, flipFilter, bands, detail, screenlike, closeUp, shaded, SIDE };
 })();

@@ -82,6 +82,12 @@ export const IMAGES = {
     const v = 12 + Math.round(120 * (1 - d) ** 1.5) + (noise(x, y) >> 2);
     return [v, v, v + 4, 255];
   }),
+  // a black t-shirt cut out of its photo: one flat black all over but for the grain of the cloth
+  'cutout-flat.png': () => png(300, 300, (x, y) => {
+    if (!(inBox(x, y, 70, 40, 230, 280) || inBox(x, y, 20, 40, 280, 110))) return [0, 0, 0, 0];
+    const v = 28 + (noise(x, y) >> 3);
+    return [v, v, v + 2, 255];
+  }),
   // a logo animation as sites ship them: fifteen frames of a black mark stacked in one tall strip
   'sprite-strip.png': () => png(60, 900, (x, y) => (inBox(x, y % 60, 12, 18, 48, 42) ? [8, 8, 8, 255] : [0, 0, 0, 0])),
   // a screenshot of a light chat app: white paper, a blue bubble with white lettering, a gray
