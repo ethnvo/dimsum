@@ -3,7 +3,9 @@
 // background worker (for images on other origins).
 //
 //   glare - mostly near-white: a product shot on a studio background, a scanned page, a
-//           light-UI screenshot. Gets dimmed, more so the more white it has.
+//           light-UI screenshot. Gets dimmed, more so the more white it has. One that at
+//           full size turns out to be a screenshot (`screen`: flat fills and lines of
+//           lettering, see detail()) is turned dark instead: paper dark, lettering light.
 //   glyph - dark, colorless shapes on transparency: a black logo, an icon, a formula.
 //           Invisible on a dark page, so it gets flipped to light.
 //   none  - photos, colorful art, anything already fine. Never touched.
@@ -129,6 +131,7 @@
   function classify(s, hints) {
     const v = judge(s, hints);
     v.light = s ? +s.meanL.toFixed(2) : 0;
+    if (v.kind === 'glare' && s.screen === true) v.screen = true;
     return v;
   }
   function judge(s, hints) {
@@ -149,7 +152,9 @@
       if (s.blackFrac >= 0.2 && s.blackThin >= 0.6 && s.vividFrac >= 0.05 && s.paleFrac <= 0.02 && s.flat >= 0.75) return { kind: 'lift', amount: +s.blackFrac.toFixed(2) };
       // dark ink without much color to it: flipped, it reads as the same thing in light ink
       // (a dark red or navy shape would come out pink or sky blue)
-      if (s.darkFrac >= 0.6 && s.meanL < 0.4 && s.meanC <= 0.08 && (lines || oneTone)) return { kind: 'glyph', amount: 1 };
+      // (one flat tone is also what a black t-shirt cut out of its photo comes down to at this
+      // size: `shaded`, from a look at it up close, tells the photo from the logo - see shaded())
+      if (s.darkFrac >= 0.6 && s.meanL < 0.4 && s.meanC <= 0.08 && (lines || (oneTone && s.shaded !== true))) return { kind: 'glyph', amount: 1 };
       // black lines with gray or white fills and no color flip cleanly, white boxes and all
       if (lines && s.meanC <= 0.025 && s.darkFrac >= 0.2) return { kind: 'glyph', amount: 1 };
       // a drawing in colors, with black lettering or lines (which, reduced to a thumbnail, is
@@ -235,5 +240,126 @@
     return `url("data:image/svg+xml,${encodeURIComponent(svg)}#f")`;
   }
 
-  D.imagestats = { measure, classify, fit, lighten, recolorSvg, dimFilter, liftFilter, SIDE };
+  // ---- screenshots -----------------------------------------------------------------------------
+  // A thumbnail cannot tell a screenshot of a light app from a product on a white backdrop:
+  // both are mostly white. Full-size pixels can. A screenshot is flat fills with lines of
+  // lettering on them; a photo is shading and grain. So a picture found glaring gets a second
+  // look, at three strips of it in the size it was made in.
+
+  // The strips of a w*h picture to look at, as [x, y, width, height]: the full width (lettering
+  // may sit at either side), around 1/6, 1/2 and 5/6 of the height. None for a small picture.
+  const BAND_PIXELS = 800000;
+  function bands(w, h) {
+    if (!(w >= 160 && h >= 120) || w > BAND_PIXELS / 8) return [];
+    const bh = Math.max(8, Math.min(Math.floor(h / 3), Math.round(Math.max(240, w * 0.35)), Math.floor(BAND_PIXELS / w)));
+    return [1 / 6, 1 / 2, 5 / 6].map((f) => [0, Math.max(0, Math.min(h - bh, Math.round(h * f - bh / 2))), w, bh]);
+  }
+
+  // What one strip is made of. Every pixel is compared with its neighbors to the left and above:
+  //   weak   - the share that differ a little: shading, grain, the fringe of a letter
+  //   strong - the share that differ a lot: the edge of a letter, of a line, of a shape
+  // and every row is asked how many edges it crosses. Rows through a line of lettering cross
+  // many, and such rows come in runs no taller than lettering is:
+  //   lines    - the number of such runs
+  //   textRows - the share of rows in them
+  //   tallRows - the share of rows in runs too tall to be lettering (ink all the way down)
+  function detail(data, w, h) {
+    const L = new Float32Array(w * h);
+    for (let i = 0, p = 0; p < w * h; i += 4, p++) L[p] = (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255;
+    let weak = 0, strong = 0, n = 0;
+    const busy = new Uint8Array(h);
+    for (let y = 1; y < h; y++) {
+      let edges = 0;
+      let inEdge = false;
+      for (let x = 2; x < w; x++) {
+        const p = y * w + x;
+        const d = Math.max(Math.abs(L[p] - L[p - 1]), Math.abs(L[p] - L[p - w]));
+        n++;
+        if (d > 0.12) strong++;
+        else if (d > 0.012) weak++;
+        const e = Math.abs(L[p] - L[p - 2]) > 0.15;
+        if (e && !inEdge) edges++;
+        inEdge = e;
+      }
+      busy[y] = edges >= 6 ? 1 : 0;
+    }
+    const tallest = Math.max(24, w * 0.07); // as tall as a line of lettering gets, headlines included
+    let lines = 0, textRows = 0, tallRows = 0;
+    for (let y = 0; y < h; y++) {
+      if (!busy[y]) continue;
+      let end = y;
+      while (end < h && busy[end]) end++;
+      const run = end - y;
+      if (run > tallest) tallRows += run;
+      else if (run >= 4) {
+        lines++;
+        textRows += run;
+      }
+      y = end;
+    }
+    return { weak: n ? weak / n : 0, strong: n ? strong / n : 0, lines, textRows: h ? textRows / h : 0, tallRows: h ? tallRows / h : 0 };
+  }
+
+  // Do these strips come from a screenshot (or anything made the same way: a document, a
+  // table, a chart)? Little shading, and no more of it than the fringes of the letters
+  // account for; lines of lettering, a few of them and covering a fair share of the rows;
+  // hardly any ink that runs on from top to bottom.
+  function screenlike(details) {
+    if (!details || !details.length) return false;
+    const mean = (k) => details.reduce((sum, d) => sum + d[k], 0) / details.length;
+    const weak = mean('weak');
+    return weak <= 0.25 && weak <= 4 * mean('strong') + 0.02 && mean('tallRows') <= 0.1 && mean('textRows') >= 0.1 && details.reduce((sum, d) => sum + d.lines, 0) >= 3;
+  }
+
+  // ---- a flat dark shape with nothing behind it: drawn, or cut out of a photo? ------------------
+  //
+  // A thumbnail cannot tell: a black t-shirt and a black logo are both one flat tone there. Up
+  // close a photo has grain and shading all over - hardly two neighboring pixels are the same -
+  // where ink that was drawn is the same from edge to edge (but for a speck here and there if it
+  // was saved lossy).
+
+  // The size to look at a w*h picture at, or null where it is too small to be a photo of a thing.
+  function closeUp(w, h) {
+    if (!(w >= 96 && h >= 96)) return null;
+    const k = Math.min(1, 512 / Math.max(w, h));
+    return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
+  }
+  // Is the solid part of this bitmap a photo? The share of pixels that differ from the one to
+  // their left or the one above, among those where all three are solid.
+  function shaded(data, w, h) {
+    let n = 0, differ = 0;
+    const row = w * 4;
+    for (let y = 1; y < h; y++) {
+      for (let x = 1; x < w; x++) {
+        const i = (y * w + x) * 4;
+        if (data[i + 3] < 250 || data[i - 1] < 250 || data[i - row + 3] < 250) continue;
+        n++;
+        if (data[i] !== data[i - 4] || data[i + 1] !== data[i - 3] || data[i + 2] !== data[i - 2] || data[i] !== data[i - row] || data[i + 1] !== data[i - row + 1] || data[i + 2] !== data[i - row + 2]) differ++;
+      }
+    }
+    return n >= 400 && differ / n >= 0.1;
+  }
+
+  // The filter that turns a light screenshot dark: what has no color in it is flipped - white
+  // comes out as `surface`, black as `ink`, grays in between - and what has color is kept. So
+  // is anything without color that color closes in on (white lettering in a blue bubble: the
+  // colored area is grown and shrunk again by a few pixels, which fills in the letters without
+  // moving the bubble's edge).
+  //   d = (R-G, G-B, B-R), negatives cut off: its channels add up to max(R,G,B) - min(R,G,B)
+  //   u = how colorful, as an opacity; `keep` = the picture at that opacity, laid over the flip
+  function flipFilter(surface, ink) {
+    const funcs = ['R', 'G', 'B'].map((c, i) => `<feFunc${c} type="linear" slope="${+((surface[i] - ink[i]) / 255).toFixed(2)}" intercept="${+(ink[i] / 255).toFixed(2)}"/>`).join('');
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg"><filter id="f" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">' +
+      '<feColorMatrix in="SourceGraphic" type="matrix" values="1 -1 0 0 0  0 1 -1 0 0  -1 0 1 0 0  0 0 0 1 0" result="d"/>' +
+      '<feColorMatrix in="d" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  4 4 4 0 -0.25" result="u"/>' +
+      '<feMorphology in="u" operator="dilate" radius="3" result="grown"/><feMorphology in="grown" operator="erode" radius="3" result="closed"/>' +
+      '<feComposite in="SourceGraphic" in2="closed" operator="in" result="keep"/>' +
+      `<feComponentTransfer in="SourceGraphic" result="flipped">${funcs}</feComponentTransfer>` +
+      '<feMerge><feMergeNode in="flipped"/><feMergeNode in="keep"/></feMerge>' +
+      '</filter></svg>';
+    return `url("data:image/svg+xml,${encodeURIComponent(svg)}#f")`;
+  }
+
+  D.imagestats = { measure, classify, fit, lighten, recolorSvg, dimFilter, liftFilter, flipFilter, bands, detail, screenlike, closeUp, shaded, SIDE };
 })();

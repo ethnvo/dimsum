@@ -82,8 +82,22 @@ export const IMAGES = {
     const v = 12 + Math.round(120 * (1 - d) ** 1.5) + (noise(x, y) >> 2);
     return [v, v, v + 4, 255];
   }),
+  // a black t-shirt cut out of its photo: one flat black all over but for the grain of the cloth
+  'cutout-flat.png': () => png(300, 300, (x, y) => {
+    if (!(inBox(x, y, 70, 40, 230, 280) || inBox(x, y, 20, 40, 280, 110))) return [0, 0, 0, 0];
+    const v = 28 + (noise(x, y) >> 3);
+    return [v, v, v + 2, 255];
+  }),
   // a logo animation as sites ship them: fifteen frames of a black mark stacked in one tall strip
   'sprite-strip.png': () => png(60, 900, (x, y) => (inBox(x, y % 60, 12, 18, 48, 42) ? [8, 8, 8, 255] : [0, 0, 0, 0])),
+  // a screenshot of a light chat app: white paper, a blue bubble with white lettering, a gray
+  // one with black lettering, and lines of black lettering below
+  'screenshot.png': () => png(400, 600, (x, y) => {
+    const lettering = (ink, paper) => (x > 12 && y % 22 >= 6 && y % 22 < 16 && x % 70 < 52 && (x % 70) % 5 < 2 ? ink : paper);
+    if (inBox(x, y, 150, 40, 390, 240)) return lettering([255, 255, 255], [11, 132, 254]);
+    if (inBox(x, y, 10, 260, 250, 420)) return lettering([0, 0, 0], [233, 233, 235]);
+    return y > 430 ? lettering([20, 20, 20], [255, 255, 255]) : [255, 255, 255];
+  }),
   // a light paper texture, used as a tiled page background
   'paper.png': () => png(32, 32, (x, y) => { const v = 238 + (noise(x, y) >> 2); return [v, v, v - 4]; }),
 };

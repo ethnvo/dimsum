@@ -50,6 +50,42 @@ function thumbnailStats(bmp) {
   return imagestats.measure(pen.getImageData(0, 0, w, h).data, w, h);
 }
 
+// A second look at a picture, at the size it was made in (see imagestats.detail).
+async function looksLikeScreen(blob) {
+  let bmp;
+  try {
+    bmp = await createImageBitmap(blob);
+    const details = [];
+    for (const [sx, sy, sw, sh] of imagestats.bands(bmp.width, bmp.height)) {
+      const pen = new OffscreenCanvas(sw, sh).getContext('2d', { willReadFrequently: true });
+      pen.drawImage(bmp, sx, sy, sw, sh, 0, 0, sw, sh);
+      details.push(imagestats.detail(pen.getImageData(0, 0, sw, sh).data, sw, sh));
+    }
+    return imagestats.screenlike(details);
+  } catch {
+    return false;
+  } finally {
+    bmp?.close();
+  }
+}
+
+// And at a flat dark shape: has it the grain of a photo (see imagestats.shaded)?
+async function looksShaded(blob) {
+  let bmp;
+  try {
+    bmp = await createImageBitmap(blob);
+    const size = imagestats.closeUp(bmp.width, bmp.height);
+    if (!size) return false;
+    const pen = new OffscreenCanvas(size[0], size[1]).getContext('2d', { willReadFrequently: true });
+    pen.drawImage(bmp, 0, 0, size[0], size[1]);
+    return imagestats.shaded(pen.getImageData(0, 0, size[0], size[1]).data, size[0], size[1]);
+  } catch {
+    return false;
+  } finally {
+    bmp?.close();
+  }
+}
+
 // Measures an image the page itself is not allowed to read: what goes back is a handful of
 // statistics, or for svg the markup of the (cookie-less, publicly fetchable) file.
 async function analyzeImage(url) {
@@ -62,9 +98,15 @@ async function analyzeImage(url) {
     result = { svg: await (await readCapped(resp, MAX_SVG_CHARS)).text() };
   } else {
     if (type && !type.startsWith('image/') && !type.includes('octet-stream')) throw new Error('not an image');
-    const bmp = await createImageBitmap(await readCapped(resp, MAX_IMAGE_BYTES), { resizeWidth: imagestats.SIDE * 2, resizeQuality: 'low' });
+    const blob = await readCapped(resp, MAX_IMAGE_BYTES);
+    const bmp = await createImageBitmap(blob, { resizeWidth: imagestats.SIDE * 2, resizeQuality: 'low' });
     result = { stats: thumbnailStats(bmp) };
     bmp.close();
+    // a glaring picture gets a second look at full size: is it a screenshot?
+    const first = imagestats.classify(result.stats).kind;
+    if (first === 'glare') result.stats.screen = await looksLikeScreen(blob);
+    // and a flat dark shape with nothing behind it: a logo, or a black thing out of a photo?
+    if (first === 'glyph') result.stats.shaded = await looksShaded(blob);
   }
   if (imageCache.size >= 3000) imageCache.delete(imageCache.keys().next().value);
   imageCache.set(url, result);

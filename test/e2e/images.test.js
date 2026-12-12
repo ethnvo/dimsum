@@ -135,6 +135,15 @@ test('a black product cut out of its photo gets paper as well - it is not flippe
   await page.close();
 });
 
+test('so does one in flat black (a black t-shirt): the grain of a photo tells it from a logo', async () => {
+  const page = await open('imgcutoutflat', 'images.html');
+  for (const sel of ['#cutout-flat', '#cutout-flat-xo']) {
+    await untilColor(page, sel, 'background-color', (c) => c && c !== 'rgba(0, 0, 0, 0)', { message: `${sel} to get a backing` });
+    assert.equal(await style(page, sel, 'filter'), 'none');
+  }
+  await page.close();
+});
+
 test('on a site that is already dark, a diagram gets paper where it sits on the dark page, not where the site gave it a white card', async () => {
   const page = await open('imgpaper-dark', 'dark-images.html');
   await untilColor(page, '#diagram-dark', 'background-color', (c) => c && c !== 'rgba(0, 0, 0, 0)', { message: 'the diagram on the dark page to get a backing' });
@@ -263,5 +272,62 @@ test('a product picture "multiplied" into its light tile does not turn black whe
   assert.equal(await style(page, '#meta', 'mix-blend-mode'), 'normal');
   assert.equal(await style(page, '#tex', 'background-blend-mode'), 'normal');
   assert.equal(await style(page, '#glow', 'mix-blend-mode'), 'screen', 'blend modes that do not darken are not ours to touch');
+  await page.close();
+});
+
+// ---- screenshots -----------------------------------------------------------------------------------
+
+const turned = (f) => viaSvg(f) && /feMorphology/.test(decodeURIComponent(f));
+const untilTurned = (page, sel) => untilStyle(page, sel, 'filter', turned);
+async function at(page, sel, x, y) {
+  const box = await page.locator(sel).boundingBox();
+  return pixel(page, box.x + x, box.y + y);
+}
+const near = (got, want, slack = 6) => got.every((v, i) => Math.abs(v - want[i]) <= slack);
+
+test('a screenshot of a light app is turned dark: paper dark, lettering light, its colors kept', async () => {
+  const page = await open('shots', 'screens.html');
+  await untilTurned(page, '#shot');
+  assert.ok(near(await at(page, '#shot', 5, 5), [23, 23, 23]), `white paper came out ${await at(page, '#shot', 5, 5)}`);
+  assert.ok(near(await at(page, '#shot', 70, 450), [216, 216, 216], 12), `black lettering came out ${await at(page, '#shot', 70, 450)}`);
+  const bubble = await at(page, '#shot', 100, 264);
+  assert.ok(bubble[0] > 30 && bubble[0] < 60, `the gray bubble came out ${bubble}`);
+  assert.ok(near(await at(page, '#shot', 270, 44), [11, 132, 254]), `the blue bubble came out ${await at(page, '#shot', 270, 44)}`);
+  const letter = await at(page, '#shot', 210, 54);
+  assert.ok(letter.every((v) => v > 225), `white lettering in the blue bubble came out ${letter}`);
+  await page.close();
+});
+
+test('a product on white next to it is still only dimmed', async () => {
+  const page = await open('shots2', 'screens.html');
+  await untilTurned(page, '#shot');
+  const f = await untilDimmed(page, '#product');
+  assert.equal(turned(f), false);
+  await page.close();
+});
+
+test('a screenshot served from another origin is turned dark too', async () => {
+  const page = await open('shots3', 'screens.html');
+  await untilTurned(page, '#shot-xo');
+  assert.ok(near(await at(page, '#shot-xo', 5, 5), [23, 23, 23]));
+  await page.close();
+});
+
+test('where the page forbids data: images, a screenshot is dimmed the plain way', async () => {
+  const page = await open('shots4', 'screens.html?csp');
+  assert.match(await untilDimmed(page, '#shot'), /^brightness\(/);
+  await page.close();
+});
+
+test('the surface and text settings decide what a screenshot is turned into', async () => {
+  const page = await open('shots5', 'screens.html');
+  await untilTurned(page, '#shot');
+  const before = await at(page, '#shot', 5, 5);
+  try {
+    await setStorage(browser, { settings: { surface: 0.3 } });
+    await waitFor(async () => (await at(page, '#shot', 5, 5))[0] > before[0] + 15, { message: 'the paper of the screenshot to follow the surface setting' });
+  } finally {
+    await setStorage(browser, { settings: {} });
+  }
   await page.close();
 });

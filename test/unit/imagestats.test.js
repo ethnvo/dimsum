@@ -309,3 +309,123 @@ test('black that is a color of the design, not lettering, is left alone: a round
   const badge = judge(96, 48, (x, y) => (!box(x, y, 6, 6, 90, 42) ? [0, 0, 0, 0] : box(x, y, 16, 16, 40, 32) ? [235, 80, 20, 255] : [8, 8, 8, 255]));
   assert.notEqual(badge.kind, 'lift');
 });
+
+// ---- screenshots: a second look at full size -----------------------------------------------------
+// At thumbnail size a screenshot of a light app and a product on a white backdrop are the same
+// thing: mostly white. At full size they are not: one is flat fills with lines of lettering,
+// the other shading and grain.
+
+// lines of "lettering": strokes two pixels wide, in words, a line every 22 rows
+const lettering = (x, y, ink = [20, 20, 20], paper = [255, 255, 255]) => {
+  const row = y % 22;
+  const col = x % 70;
+  return x > 12 && row >= 6 && row < 16 && col < 52 && col % 5 < 2 ? ink : paper;
+};
+const looks = (w, h, at) => imagestats.screenlike(imagestats.bands(w, h).map(([sx, sy, sw, sh]) => imagestats.detail(...bitmap(sw, sh, (x, y) => at(x + sx, y + sy)))));
+
+test('a second look takes three strips of the picture at full size, and none of a small one', () => {
+  const bands = imagestats.bands(1179, 2556);
+  assert.equal(bands.length, 3);
+  for (const [sx, sy, sw, sh] of bands) {
+    assert.equal(sx, 0);
+    assert.equal(sw, 1179);
+    assert.ok(sy >= 0 && sy + sh <= 2556 && sh >= 200 && sw * sh <= 800000, `${sy} ${sh}`);
+  }
+  assert.ok(bands[0][1] + bands[0][3] <= bands[1][1] && bands[1][1] + bands[1][3] <= bands[2][1], 'they do not overlap');
+  assert.deepEqual(imagestats.bands(120, 90), []);
+});
+
+test('flat paper with lines of lettering on it looks like a screenshot', () => {
+  assert.equal(looks(400, 600, (x, y) => lettering(x, y)), true);
+});
+
+test('...also with bubbles in color and in gray, lettering light or dark on them', () => {
+  assert.equal(looks(400, 600, (x, y) => {
+    if (box(x, y, 150, 40, 390, 240)) return lettering(x, y, [255, 255, 255], [11, 132, 254]);
+    if (box(x, y, 10, 260, 250, 420)) return lettering(x, y, [0, 0, 0], [233, 233, 235]);
+    return y > 430 ? lettering(x, y) : [255, 255, 255];
+  }), true);
+});
+
+test('...and when it has been through a lossy format: a little grain around the letters', () => {
+  assert.equal(looks(400, 600, (x, y) => {
+    const [v] = lettering(x, y);
+    const near = lettering(x + 1, y)[0] !== v || lettering(x - 1, y)[0] !== v || lettering(x, y + 1)[0] !== v;
+    const g = near ? (noise(x, y) >> 1) - 8 : 0;
+    return [v + g, v + g, v + g].map((c) => Math.max(0, Math.min(255, c)));
+  }), true);
+});
+
+test('a product on a white backdrop does not: shading and grain, no lines of lettering', () => {
+  assert.equal(looks(400, 600, (x, y) => (box(x, y, 90, 120, 310, 520) ? [40 + (y >> 2) + noise(x, y), 60 + (x >> 3) + noise(y, x), 120 + noise(x + 3, y)] : [255, 255, 255])), false);
+});
+
+test('nor does a scanned page: lettering, but on paper with grain all over', () => {
+  assert.equal(looks(400, 600, (x, y) => lettering(x, y).map((c) => Math.max(0, Math.min(255, c - 14 + noise(x, y))))), false);
+});
+
+test('nor a page of line art (a comic): ink from top to bottom, not in lines of lettering', () => {
+  assert.equal(looks(400, 600, (x, y) => ((x + y) % 6 < 2 || box(x, y, 120, 200, 300, 420) ? [0, 0, 0] : [255, 255, 255])), false);
+});
+
+test('nor a picture that is all but empty', () => {
+  assert.equal(looks(400, 600, (x, y) => (box(x, y, 180, 280, 220, 320) ? [233, 233, 235] : [255, 255, 255])), false);
+  assert.equal(imagestats.screenlike([]), false);
+});
+
+test('glare that looks like a screenshot says so; other verdicts never do', () => {
+  const page = (screen) => imagestats.classify({ ...imagestats.measure(...bitmap(48, 48, (x, y) => (y % 6 === 2 && x > 4 && x < 44 ? [20, 20, 20] : [255, 255, 255]))), screen });
+  assert.equal(page(true).kind, 'glare');
+  assert.equal(page(true).screen, true);
+  assert.equal(page(false).screen, undefined);
+  assert.equal(page(undefined).screen, undefined);
+  const photo = imagestats.classify({ ...imagestats.measure(...bitmap(48, 36, (x, y) => [40 + noise(x, y), 70 + noise(y, x), 35 + (noise(x + 7, y) >> 1)])), screen: true });
+  assert.equal(photo.kind, 'none');
+  assert.equal(photo.screen, undefined);
+});
+
+test('the filter that turns a light screenshot dark is a self-contained svg filter, built from the two colors', () => {
+  const f = imagestats.flipFilter([23, 23, 23], [232, 232, 232]);
+  assert.match(f, /^url\("data:image\/svg\+xml,[^"]+#f"\)$/);
+  const svg = decodeURIComponent(f.slice(5, -2));
+  assert.match(svg, /<filter id="f"[^>]*color-interpolation-filters="sRGB"/);
+  // white comes out as the surface, black as the ink: out = ink + (surface - ink) * in
+  assert.match(svg, /slope="-0\.82" intercept="0\.91"/);
+  assert.notEqual(f, imagestats.flipFilter([0, 0, 0], [232, 232, 232]));
+});
+
+// ---- a flat black shape with nothing behind it: a logo, or a black thing cut out of its photo? ----
+
+const tee = (x, y, w, h) => box(x, y, w * 0.2, h * 0.15, w * 0.8, h * 0.9);
+
+test('a second look is taken at pictures big enough to be one, at a size that keeps their grain', () => {
+  assert.deepEqual(imagestats.closeUp(1200, 1200), [512, 512]);
+  assert.deepEqual(imagestats.closeUp(300, 200), [300, 200]);
+  assert.deepEqual(imagestats.closeUp(2000, 500), [512, 128]);
+  assert.equal(imagestats.closeUp(96, 48), null);
+  assert.equal(imagestats.closeUp(40, 400), null);
+});
+
+test('a photo of a black thing has grain all over it; a logo in flat ink has none', () => {
+  const photo = bitmap(300, 300, (x, y) => (tee(x, y, 300, 300) ? [28 + (noise(x, y) >> 3), 28 + (noise(x, y) >> 3), 30, 255] : [0, 0, 0, 0]));
+  assert.equal(imagestats.shaded(...photo), true);
+  const logo = bitmap(300, 300, (x, y) => (tee(x, y, 300, 300) ? [12, 12, 12, 255] : [0, 0, 0, 0]));
+  assert.equal(imagestats.shaded(...logo), false);
+  // saved lossy, a logo has a speck here and there
+  const lossy = bitmap(300, 300, (x, y) => (tee(x, y, 300, 300) ? [12 + (noise(x, y) === 7 ? 2 : 0), 12, 12, 255] : [0, 0, 0, 0]));
+  assert.equal(imagestats.shaded(...lossy), false);
+  // two flat inks side by side are still flat
+  const twoTone = bitmap(300, 300, (x, y) => (tee(x, y, 300, 300) ? (x < 150 ? [12, 12, 12, 255] : [60, 60, 60, 255]) : [0, 0, 0, 0]));
+  assert.equal(imagestats.shaded(...twoTone), false);
+  // too little of it solid to tell
+  assert.equal(imagestats.shaded(...bitmap(100, 100, (x, y) => (box(x, y, 0, 0, 5, 5) ? [noise(x, y), 0, 0, 255] : [0, 0, 0, 0]))), false);
+});
+
+test('a flat black cut-out with grain is a thing (paper), without it a logo (flipped)', () => {
+  const stats = imagestats.measure(...bitmap(64, 64, (x, y) => (tee(x, y, 64, 64) ? [28, 28, 30, 255] : [0, 0, 0, 0])));
+  assert.equal(imagestats.classify(stats).kind, 'glyph');
+  assert.equal(imagestats.classify({ ...stats, shaded: false }).kind, 'glyph');
+  const thing = imagestats.classify({ ...stats, shaded: true });
+  assert.equal(thing.kind, 'paper');
+  assert.equal(thing.why, 'dark');
+});

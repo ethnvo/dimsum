@@ -117,7 +117,7 @@
   function syncImages(pageChanged) {
     const on = settings.images && mode !== 'off' && kind !== 'filter' && (active || verdict === 'dark');
     if (on && !scopes.isRunning()) scopes.start();
-    D.images.configure(on, settings.imageStrength, settings.text);
+    D.images.configure(on, settings.imageStrength, settings.text, settings.surface);
     if (on && pageChanged) D.images.reset();
     idle();
   }
